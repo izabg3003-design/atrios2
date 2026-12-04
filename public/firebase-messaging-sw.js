@@ -1,0 +1,661 @@
+// Service Worker Unificado para Átrios App (v1.3.9)
+// Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
+const SW_VERSION = '1.3.9';
+
+const TAG_DEDUP_WINDOW_MS = 60000;
+const CONTENT_DEDUP_WINDOW_MS = 2500;
+const recentNotificationsMap = new Map();
+const inFlightClaimKeys = new Set();
+
+const SW_LOCALE_DB = 'atrios_sw_prefs';
+const SW_LOCALE_STORE = 'prefs';
+const SW_LOCALE_CACHE = 'atrios-locale-v1';
+let swCachedLocale = '';
+const swTranslationCache = new Map();
+
+function buildPerDispatchFallbackTag() {
+  return 'atrios-push-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+}
+
+function normalizeSwLang(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const clean = raw.trim().toLowerCase();
+  if (!clean || clean === 'auto') return '';
+  if (clean === 'pt-br' || clean === 'pt_br') return 'pt-BR';
+  if (clean.startsWith('pt')) return 'pt';
+  if (clean.startsWith('zh')) return 'zh-CN';
+  return clean.split('-')[0];
+}
+
+function readLocaleFromIDB() {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve('');
+      const req = indexedDB.open(SW_LOCALE_DB, 1);
+      req.onupgradeneeded = (e) => {
+        try {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(SW_LOCALE_STORE)) {
+            db.createObjectStore(SW_LOCALE_STORE);
+          }
+        } catch {}
+      };
+      req.onsuccess = (e) => {
+        try {
+          const db = e.target.result;
+          const tx = db.transaction(SW_LOCALE_STORE, 'readonly');
+          const store = tx.objectStore(SW_LOCALE_STORE);
+          const getReq = store.get('locale');
+          getReq.onsuccess = () => {
+            const val = typeof getReq.result === 'string' ? getReq.result.trim() : '';
+            try { db.close(); } catch {}
+            resolve(val);
+          };
+          getReq.onerror = () => {
+            try { db.close(); } catch {}
+            resolve('');
+          };
+        } catch {
+          resolve('');
+        }
+      };
+      req.onerror = () => resolve('');
+    } catch {
+      resolve('');
+    }
+  });
+}
+
+function writeLocaleToIDB(locale) {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined' || !locale) return resolve();
+      const req = indexedDB.open(SW_LOCALE_DB, 1);
+      req.onupgradeneeded = (e) => {
+        try {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(SW_LOCALE_STORE)) {
+            db.createObjectStore(SW_LOCALE_STORE);
+          }
+        } catch {}
+      };
+      req.onsuccess = (e) => {
+        try {
+          const db = e.target.result;
+          const tx = db.transaction(SW_LOCALE_STORE, 'readwrite');
+          const store = tx.objectStore(SW_LOCALE_STORE);
+          store.put(locale, 'locale');
+          tx.oncomplete = () => {
+            try { db.close(); } catch {}
+            resolve();
+          };
+          tx.onerror = () => {
+            try { db.close(); } catch {}
+            resolve();
+          };
+        } catch {
+          resolve();
+        }
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function setSwDeviceLocale(locale) {
+  if (!locale || typeof locale !== 'string') return;
+  const clean = locale.trim();
+  if (!clean) return;
+  swCachedLocale = clean;
+  const tasks = [writeLocaleToIDB(clean)];
+  if (typeof caches !== 'undefined') {
+    tasks.push(
+      caches
+        .open(SW_LOCALE_CACHE)
+        .then((cache) => cache.put('/_atrios_locale', new Response(clean, { headers: { 'Content-Type': 'text/plain' } })))
+        .catch(() => {})
+    );
+  }
+  await Promise.all(tasks);
+}
+
+async function readLocaleFromClients() {
+  try {
+    if (!self.clients || typeof self.clients.matchAll !== 'function' || typeof MessageChannel === 'undefined') {
+      return '';
+    }
+    const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (!clientList || clientList.length === 0) return '';
+
+    return await Promise.race([
+      new Promise((resolve) => {
+        let settled = false;
+        let remaining = clientList.length;
+        const done = (val) => {
+          if (settled) return;
+          if (val && typeof val === 'string' && val.trim()) {
+            settled = true;
+            resolve(val.trim());
+            return;
+          }
+          remaining -= 1;
+          if (remaining <= 0) {
+            settled = true;
+            resolve('');
+          }
+        };
+
+        clientList.forEach((client) => {
+          try {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = (evt) => done(evt?.data?.locale || '');
+            client.postMessage({ type: 'GET_LOCALE' }, [channel.port2]);
+          } catch {
+            done('');
+          }
+        });
+      }),
+      new Promise((resolve) => setTimeout(() => resolve(''), 300))
+    ]);
+  } catch {
+    return '';
+  }
+}
+
+async function fetchTargetLocaleFromServer(data) {
+  try {
+    const companyId = String(data?.companyId || '').trim();
+    const email = String(data?.email || '').trim();
+    const phone = String(data?.clientPhone || data?.phone || '').trim();
+    const rawTarget = String(data?.targetAudience || '').trim();
+    const generalAudiences = new Set([
+      'all', 'landing', 'guest', 'free', 'all_premium',
+      'premium_monthly', 'premium_annual', 'client', 'clients',
+      'users', 'companies', 'master'
+    ]);
+    const targetCandidate = rawTarget && !generalAudiences.has(rawTarget.toLowerCase()) ? rawTarget : '';
+    const effectiveCompanyId = (companyId && companyId !== 'guest' && companyId !== 'master')
+      ? companyId
+      : (targetCandidate && !targetCandidate.includes('@') && !/^\+?\d{6,}$/.test(targetCandidate.replace(/\D/g, '')) ? targetCandidate : '');
+    const effectiveEmail = email || (targetCandidate.includes('@') ? targetCandidate : '');
+    const effectivePhone = phone || (!effectiveEmail && targetCandidate.replace(/\D/g, '').length >= 6 ? targetCandidate : '');
+
+    if (!effectiveCompanyId && !effectiveEmail && !effectivePhone) {
+      return '';
+    }
+    const params = new URLSearchParams();
+    if (effectiveCompanyId) params.set('companyId', effectiveCompanyId);
+    if (effectiveEmail) params.set('email', effectiveEmail);
+    if (effectivePhone) params.set('phone', effectivePhone);
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 900) : null;
+    try {
+      const origin = (self.location && self.location.origin) ? self.location.origin : '';
+      const resp = await fetch(`${origin}/api/push/target-locale?${params.toString()}`, {
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined
+      });
+      if (!resp.ok) return '';
+      const json = await resp.json();
+      return typeof json?.locale === 'string' ? json.locale.trim() : '';
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    return '';
+  }
+}
+
+async function getSwDeviceLocale(additionalData) {
+  const idbVal = await readLocaleFromIDB();
+  if (idbVal) {
+    swCachedLocale = idbVal;
+    return idbVal;
+  }
+
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(SW_LOCALE_CACHE);
+      const match = await cache.match('/_atrios_locale');
+      if (match) {
+        const txt = (await match.text()).trim();
+        if (txt) {
+          swCachedLocale = txt;
+          return txt;
+        }
+      }
+    } catch {}
+  }
+
+  if (swCachedLocale) return swCachedLocale;
+
+  const clientLoc = await readLocaleFromClients();
+  if (clientLoc) {
+    await setSwDeviceLocale(clientLoc).catch(() => {});
+    return clientLoc;
+  }
+
+  const serverLoc = await fetchTargetLocaleFromServer(additionalData);
+  if (serverLoc) {
+    await setSwDeviceLocale(serverLoc).catch(() => {});
+    return serverLoc;
+  }
+
+  return '';
+}
+
+async function translateFieldInSw(text, sourceLang, targetLang) {
+  if (!text || !String(text).trim()) return text;
+  const cleanText = String(text).trim();
+  const cacheKey = `${targetLang}::${cleanText}`;
+  if (swTranslationCache.has(cacheKey)) {
+    return swTranslationCache.get(cacheKey);
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 2600) : null;
+  try {
+    const origin = (self.location && self.location.origin) ? self.location.origin : '';
+    const resp = await fetch(`${origin}/api/translate`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: cleanText,
+        sourceLang: sourceLang || 'pt',
+        targetLang,
+        context: 'notification'
+      }),
+      signal: controller ? controller.signal : undefined
+    });
+    if (!resp.ok) return text;
+    const json = await resp.json();
+    const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
+    if (translated && json?.engine !== 'fallback') {
+      swTranslationCache.set(cacheKey, translated);
+      if (swTranslationCache.size > 100) {
+        const first = swTranslationCache.keys().next().value;
+        if (first) swTranslationCache.delete(first);
+      }
+      return translated;
+    }
+    return text;
+  } catch {
+    return text;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
+  const skip =
+    data?.skipTranslation === true ||
+    data?.skipTranslation === '1' ||
+    data?.skipTranslation === 'true';
+  if (skip) {
+    return { title: rawTitle, body: rawBody };
+  }
+
+  const payloadTarget = normalizeSwLang(data?.targetLocale || '');
+  let deviceLocale = await getSwDeviceLocale(data);
+  let shortLang = normalizeSwLang(deviceLocale);
+
+  // Nunca reverter uma notificação já traduzida pelo servidor para outro idioma (ex: bn, ru, es)
+  // de volta para Português apenas porque o navegador guardou 'pt-PT' por defeito anteriormente.
+  if (payloadTarget && !payloadTarget.startsWith('pt') && (!shortLang || shortLang.startsWith('pt'))) {
+    const liveClientLoc = await readLocaleFromClients();
+    const liveShort = normalizeSwLang(liveClientLoc);
+    if (liveShort && !liveShort.startsWith('pt')) {
+      deviceLocale = liveClientLoc;
+      shortLang = liveShort;
+      void setSwDeviceLocale(liveClientLoc).catch(() => {});
+    } else {
+      const serverLoc = await fetchTargetLocaleFromServer(data);
+      const serverShort = normalizeSwLang(serverLoc);
+      if (serverShort && !serverShort.startsWith('pt')) {
+        deviceLocale = serverLoc;
+        shortLang = serverShort;
+        void setSwDeviceLocale(serverLoc).catch(() => {});
+      } else {
+        return { title: rawTitle, body: rawBody };
+      }
+    }
+  }
+
+  if (!deviceLocale || !shortLang) {
+    return { title: rawTitle, body: rawBody };
+  }
+
+  // 1. Se o servidor já traduziu especificamente para este idioma, manter como está
+  if (payloadTarget && payloadTarget === shortLang) {
+    return { title: rawTitle, body: rawBody };
+  }
+
+  // 2. Verificar mapa de traduções pré-carregado no payload
+  let transMap = data?.translations;
+  if (typeof transMap === 'string' && transMap.trim()) {
+    try {
+      transMap = JSON.parse(transMap);
+    } catch {
+      transMap = null;
+    }
+  }
+  if (transMap && typeof transMap === 'object') {
+    const pre =
+      transMap[deviceLocale] ||
+      transMap[shortLang] ||
+      transMap[deviceLocale.toLowerCase()] ||
+      (shortLang === 'pt-BR' ? transMap['pt'] : null) ||
+      (shortLang === 'pt' ? transMap['pt-PT'] : null);
+    if (pre && (pre.title || pre.body)) {
+      return {
+        title: pre.title || rawTitle,
+        body: pre.body || rawBody
+      };
+    }
+  }
+
+  if (shortLang.startsWith('pt') && (!payloadTarget || payloadTarget.startsWith('pt'))) {
+    return { title: rawTitle, body: rawBody };
+  }
+
+  // 3. Tradução de contingência direta em segundo plano pelo Service Worker para garantir idioma do dispositivo
+  const srcLang = data?.sourceLang || payloadTarget || 'pt';
+  const [finalTitle, finalBody] = await Promise.race([
+    Promise.all([
+      translateFieldInSw(rawTitle, srcLang, shortLang),
+      translateFieldInSw(rawBody, srcLang, shortLang)
+    ]),
+    new Promise((resolve) => setTimeout(() => resolve([rawTitle, rawBody]), 2700))
+  ]);
+
+  return {
+    title: finalTitle || rawTitle,
+    body: finalBody || rawBody
+  };
+}
+
+function isDuplicateNotification(tag, title, body) {
+  const now = Date.now();
+  const tagKey = tag ? `tag:${String(tag).trim()}` : '';
+  const contentKey = `txt:${(title || '').trim().toLowerCase()}::${(body || '').trim().toLowerCase()}`;
+
+  if (tagKey) {
+    const lastTagTime = recentNotificationsMap.get(tagKey) || 0;
+    if (now - lastTagTime < TAG_DEDUP_WINDOW_MS) {
+      return true;
+    }
+  }
+
+  const lastContentTime = recentNotificationsMap.get(contentKey) || 0;
+  if (now - lastContentTime < CONTENT_DEDUP_WINDOW_MS) {
+    return true;
+  }
+
+  if (tagKey) {
+    recentNotificationsMap.set(tagKey, now);
+  }
+  recentNotificationsMap.set(contentKey, now);
+
+  if (recentNotificationsMap.size > 80) {
+    for (const [k, ts] of recentNotificationsMap.entries()) {
+      if (now - ts >= TAG_DEDUP_WINDOW_MS) {
+        recentNotificationsMap.delete(k);
+      }
+    }
+  }
+  return false;
+}
+
+function showSafeNotification(title, options) {
+  return self.registration.showNotification(title, options).catch((err) => {
+    console.warn('[SW] Fallback showNotification devido a erro nas opções:', err?.message || err);
+    return self.registration.showNotification(title, {
+      body: options.body || '',
+      icon: '/pwa-192x192.png',
+      tag: options.tag || buildPerDispatchFallbackTag(),
+      data: options.data || { url: '/' }
+    });
+  });
+}
+
+function handleForceUpdateIfNeeded(additionalData, payloadType) {
+  if (
+    additionalData?.type === 'FORCE_UPDATE' ||
+    additionalData?.type === 'app_update' ||
+    payloadType === 'FORCE_UPDATE' ||
+    additionalData?.forceUpdate === true ||
+    additionalData?.forceUpdate === 'true'
+  ) {
+    console.log('[SW Push] Ordem de atualização remota do app recebida em segundo plano');
+    if (typeof caches !== 'undefined') {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.filter((k) => k !== SW_LOCALE_CACHE).map((k) => caches.delete(k))))
+        .catch(() => {});
+    }
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clients) => {
+        clients.forEach((client) => {
+          client.postMessage({ type: 'FORCE_UPDATE', version: additionalData?.version });
+        });
+      })
+      .catch(() => {});
+  }
+}
+
+async function dispatchSwBackgroundNotification({ rawTitle, rawBody, icon, explicitTag, additionalData, payloadType }) {
+  const claimKey = explicitTag
+    ? `tag:${String(explicitTag).trim()}`
+    : `raw:${(rawTitle || '').trim().toLowerCase()}::${(rawBody || '').trim().toLowerCase()}`;
+
+  if (inFlightClaimKeys.has(claimKey)) {
+    console.log('[SW] Notificação em processamento simultâneo ignorada:', rawTitle);
+    return;
+  }
+
+  if (explicitTag && recentNotificationsMap.has(`tag:${String(explicitTag).trim()}`)) {
+    const ts = recentNotificationsMap.get(`tag:${String(explicitTag).trim()}`) || 0;
+    if (Date.now() - ts < TAG_DEDUP_WINDOW_MS) {
+      console.log('[SW] Push duplicado por tag ignorado:', rawTitle);
+      return;
+    }
+  }
+
+  inFlightClaimKeys.add(claimKey);
+  try {
+    handleForceUpdateIfNeeded(additionalData, payloadType);
+
+    const localized = await resolveSwLocalizedContent(rawTitle, rawBody, additionalData);
+    const title = localized.title || rawTitle;
+    const body = localized.body || rawBody;
+    const finalTag = explicitTag || buildPerDispatchFallbackTag();
+
+    if (isDuplicateNotification(explicitTag, title, body)) {
+      console.log('[SW] Push duplicado ignorado:', title);
+      return;
+    }
+
+    const options = {
+      body: body,
+      icon: icon || '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      vibrate: [200, 100, 200, 100, 300],
+      tag: finalTag,
+      renotify: true,
+      requireInteraction: true,
+      data: additionalData || { url: '/' }
+    };
+
+    console.log('[SW] Exibindo notificação no SO (App Fechado / Segundo Plano):', title);
+    return await showSafeNotification(title, options);
+  } finally {
+    inFlightClaimKeys.delete(claimKey);
+  }
+}
+
+try {
+  importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js');
+  importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js');
+
+  // 1. Inicializar Firebase no Service Worker com as credenciais do projeto Átrios
+  firebase.initializeApp({
+    apiKey: "AIzaSyBZAyIZFSzqGwQkq853PA6yueVBkRYrDVg",
+    authDomain: "pushbuild-164d9.firebaseapp.com",
+    projectId: "pushbuild-164d9",
+    storageBucket: "pushbuild-164d9.firebasestorage.app",
+    messagingSenderId: "387301085750",
+    appId: "1:387301085750:web:75a9b5c338eafeeb66fe97",
+    measurementId: "G-2GE58ZJNWH"
+  });
+
+  const messaging = firebase.messaging();
+
+  // 2. Lidar com mensagens FCM em segundo plano (quando o app está fechado no telemóvel/PC)
+  messaging.onBackgroundMessage((payload) => {
+    console.log('[FCM SW] Recebida mensagem FCM em segundo plano:', payload);
+
+    const rawTitle = payload.notification?.title || payload.data?.title || 'Átrios App';
+    const rawBody = payload.notification?.body || payload.data?.body || 'Nova notificação recebida.';
+    const explicitTag = payload.data?.tag || payload.notification?.tag || '';
+
+    return dispatchSwBackgroundNotification({
+      rawTitle,
+      rawBody,
+      icon: payload.notification?.icon || payload.data?.icon || '/pwa-192x192.png',
+      explicitTag,
+      additionalData: payload.data || payload,
+      payloadType: payload.data?.type
+    });
+  });
+} catch (e) {
+  console.warn('[FCM SW] Falha ao carregar scripts compat do Firebase:', e);
+}
+
+// 3. Suporte PWA (Ciclo de vida e cache básico)
+self.addEventListener('install', () => {
+  console.log('[SW] PWA Instalado');
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  console.log('[SW] PWA Ativado - Limpando caches antigos e assumindo controle');
+  event.waitUntil(
+    Promise.all([
+      self.clients.claim(),
+      typeof caches !== 'undefined'
+        ? caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== SW_LOCALE_CACHE).map((k) => caches.delete(k))))
+        : Promise.resolve()
+    ])
+  );
+});
+
+// Listener de mensagens enviadas pela aplicação cliente
+self.addEventListener('message', (event) => {
+  if (!event.data) return;
+  if (event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+  if (event.data.type === 'SET_LOCALE' && event.data.locale) {
+    event.waitUntil(setSwDeviceLocale(event.data.locale));
+  }
+  if (event.data.type === 'CLEAR_CACHES' || event.data.type === 'FORCE_UPDATE') {
+    if (typeof caches !== 'undefined') {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.filter((k) => k !== SW_LOCALE_CACHE).map((k) => caches.delete(k))))
+        .catch(() => {});
+    }
+    self.clients.claim();
+  }
+});
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.cache === 'only-if-cached' && event.request.mode !== 'same-origin') {
+    return;
+  }
+  event.respondWith(fetch(event.request));
+});
+
+// 4. Listener resiliente para eventos Push nativos (VAPID padrão e FCM) em segundo plano / app fechado
+self.addEventListener('push', (event) => {
+  console.log('[SW] Evento Push nativo recebido:', event);
+
+  const promiseChain = (async () => {
+    let payload = null;
+    if (event.data) {
+      try {
+        payload = event.data.json();
+      } catch {
+        try {
+          payload = { body: event.data.text() };
+        } catch {
+          payload = null;
+        }
+      }
+    }
+
+    let rawTitle = 'Átrios App';
+    let rawBody = 'Você tem uma nova atualização.';
+    let icon = '/pwa-192x192.png';
+    let explicitTag = '';
+    let additionalData = {};
+
+    if (payload) {
+      if (payload.notification) {
+        rawTitle = payload.notification.title || payload.data?.title || rawTitle;
+        rawBody = payload.notification.body || payload.data?.body || rawBody;
+        icon = payload.notification.icon || payload.data?.icon || icon;
+      } else if (payload.data && (payload.data.title || payload.data.body)) {
+        rawTitle = payload.data.title || payload.title || rawTitle;
+        rawBody = payload.data.body || payload.body || rawBody;
+        icon = payload.data.icon || payload.icon || icon;
+      } else {
+        rawTitle = payload.title || rawTitle;
+        rawBody = payload.body || rawBody;
+        icon = payload.icon || icon;
+      }
+
+      explicitTag = payload.tag || payload.notification?.tag || payload.data?.tag || '';
+      additionalData = payload.data || payload;
+    }
+
+    return dispatchSwBackgroundNotification({
+      rawTitle,
+      rawBody,
+      icon,
+      explicitTag,
+      additionalData,
+      payloadType: payload?.type
+    });
+  })();
+
+  event.waitUntil(promiseChain);
+});
+
+// 5. Manipulador de clique na notificação para focar ou abrir o app na tela correta
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const targetUrl = event.notification.data?.url || event.notification.data?.click_action || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url && 'focus' in client) {
+          if ('navigate' in client && targetUrl && targetUrl !== '/') {
+            client.navigate(targetUrl).catch(() => {});
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
+});

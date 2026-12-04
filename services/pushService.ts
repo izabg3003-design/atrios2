@@ -1,0 +1,797 @@
+import { requestFcmToken } from './firebase';
+
+export interface PushSubscriptionMetadata {
+  companyId?: string;
+  plan?: string;
+  email?: string;
+  role?: 'master' | 'user' | 'client' | string;
+  phone?: string;
+  name?: string;
+  companyName?: string;
+  locale?: string;
+}
+
+export function resolveDeviceLocale(explicitLocale?: string): string {
+  if (explicitLocale && explicitLocale.trim()) {
+    return explicitLocale.trim();
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = localStorage.getItem('atrios_locale');
+      if (stored && stored.trim()) return stored.trim();
+    } catch {}
+    if (navigator.language) {
+      return navigator.language;
+    }
+  }
+  return 'pt-PT';
+}
+
+export function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+let registerInFlight: Promise<{
+  webSuccess: boolean;
+  fcmSuccess: boolean;
+  subscription?: PushSubscription | null;
+  fcmToken?: string | null;
+}> | null = null;
+
+function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+let lastPushRegistrationError = '';
+
+export interface DevicePushStatus {
+  notificationSupported: boolean;
+  pushSupported: boolean;
+  isIosNonStandalone: boolean;
+  permission: NotificationPermission | 'unsupported';
+  hasServiceWorker: boolean;
+  hasWebSubscription: boolean;
+  endpointHost: string;
+  lastError: string;
+}
+
+export async function getDevicePushStatus(): Promise<DevicePushStatus> {
+  if (typeof window === 'undefined') {
+    return {
+      notificationSupported: false,
+      pushSupported: false,
+      isIosNonStandalone: false,
+      permission: 'unsupported',
+      hasServiceWorker: false,
+      hasWebSubscription: false,
+      endpointHost: '',
+      lastError: lastPushRegistrationError
+    };
+  }
+
+  const ua = navigator.userAgent || '';
+  const isIos = /iPad|iPhone|iPod/.test(ua) && !(window as any).MSStream;
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || Boolean((navigator as any).standalone);
+  const notificationSupported = 'Notification' in window;
+  const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window;
+  const isIosNonStandalone = isIos && !isStandalone && !(notificationSupported && pushSupported);
+  const permission: NotificationPermission | 'unsupported' = notificationSupported ? Notification.permission : 'unsupported';
+
+  let hasServiceWorker = false;
+  let hasWebSubscription = false;
+  let endpointHost = '';
+
+  if (pushSupported) {
+    try {
+      const reg = (await navigator.serviceWorker.getRegistration('/')) || (await navigator.serviceWorker.getRegistration());
+      if (reg && (reg.active || reg.waiting || reg.installing)) {
+        hasServiceWorker = true;
+        const sub = await reg.pushManager.getSubscription().catch(() => null);
+        if (sub?.endpoint) {
+          hasWebSubscription = true;
+          try {
+            endpointHost = new URL(sub.endpoint).hostname;
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+
+  return {
+    notificationSupported,
+    pushSupported,
+    isIosNonStandalone,
+    permission,
+    hasServiceWorker,
+    hasWebSubscription,
+    endpointHost,
+    lastError: lastPushRegistrationError
+  };
+}
+
+async function resolveActiveServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  const registered = await navigator.serviceWorker
+    .register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' })
+    .catch((err) => {
+      lastPushRegistrationError = `SW register error: ${err?.message || err}`;
+      return null;
+    });
+
+  if (registered) {
+    registered.update().catch(() => {});
+    if (registered.waiting) {
+      try { registered.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch {}
+    }
+    if (registered.active) {
+      return registered;
+    }
+  }
+
+  const readyOrTimeout = await Promise.race<ServiceWorkerRegistration | null>([
+    navigator.serviceWorker.ready.catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000))
+  ]);
+
+  if (readyOrTimeout?.active) {
+    return readyOrTimeout;
+  }
+
+  const fallbackReg = (await navigator.serviceWorker.getRegistration('/').catch(() => null)) || registered;
+  return fallbackReg || null;
+}
+
+/**
+ * Registers both Web Push (VAPID) and Firebase Cloud Messaging (FCM) tokens with the backend
+ */
+export async function registerPushSubscription(metadata: PushSubscriptionMetadata = {}): Promise<{
+  webSuccess: boolean;
+  fcmSuccess: boolean;
+  subscription?: PushSubscription | null;
+  fcmToken?: string | null;
+  error?: string;
+}> {
+  if (registerInFlight) {
+    await registerInFlight.catch(() => {});
+  }
+
+  const run = (async () => {
+    let webSuccess = false;
+    let fcmSuccess = false;
+    let subscription: PushSubscription | null = null;
+    let fcmToken: string | null = null;
+
+    if (typeof window === 'undefined') {
+      return { webSuccess, fcmSuccess };
+    }
+
+    const activeDeviceLocale = resolveDeviceLocale(metadata.locale);
+    void persistSwDeviceLocale(activeDeviceLocale);
+
+    // 1. Web Push (VAPID) registration — always verified against server VAPID publicKey
+    if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
+      if (Notification.permission === 'granted') {
+        try {
+          const reg = await resolveActiveServiceWorker();
+          if (!reg) {
+            lastPushRegistrationError = lastPushRegistrationError || 'Service Worker não ficou ativo neste navegador.';
+            return { webSuccess, fcmSuccess, error: lastPushRegistrationError };
+          }
+
+          subscription = await reg.pushManager.getSubscription();
+
+          const fetchPublicKey = async (): Promise<string | null> => {
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
+                if (keyRes.ok) {
+                  const data = await keyRes.json();
+                  if (data?.publicKey) return String(data.publicKey);
+                }
+              } catch {
+                // Retry once on transient network hiccup
+              }
+            }
+            return null;
+          };
+
+          const serverPublicKey = await fetchPublicKey();
+          const convertedKey = serverPublicKey ? urlBase64ToUint8Array(serverPublicKey) : null;
+          const lastSyncedVapidKey = (() => {
+            try { return localStorage.getItem('atrios_vapid_pub_synced') || ''; } catch { return ''; }
+          })();
+
+          if (subscription && convertedKey && serverPublicKey) {
+            const existingKey = subscription.options?.applicationServerKey;
+            const hasKeyMismatch = existingKey && !uint8ArraysEqual(new Uint8Array(existingKey), convertedKey);
+            const missingKeyOnOldSub = !existingKey && lastSyncedVapidKey !== serverPublicKey;
+            if (hasKeyMismatch || missingKeyOnOldSub) {
+              console.warn('[PushService] Subscrição Web Push antiga/divergente detetada. A renovar subscrição...');
+              await subscription.unsubscribe().catch(() => {});
+              subscription = null;
+            }
+          }
+
+          if (!subscription && convertedKey) {
+            try {
+              subscription = await reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: convertedKey
+              });
+            } catch (subErr: any) {
+              lastPushRegistrationError = `PushManager subscribe: ${subErr?.message || subErr}`;
+              console.warn('[PushService] Web Push subscribe failed:', subErr?.message || subErr);
+            }
+          }
+
+          if (subscription) {
+            const payload = {
+              subscription,
+              companyId: metadata.companyId || 'guest',
+              plan: metadata.plan || 'free',
+              email: metadata.email || '',
+              role: metadata.role || (metadata.companyId === 'master' ? 'master' : 'user'),
+              phone: metadata.phone || '',
+              name: metadata.name || metadata.companyName || '',
+              locale: resolveDeviceLocale(metadata.locale)
+            };
+
+            const res = await fetch('/api/push/subscribe', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+
+            if (res.ok) {
+              webSuccess = true;
+              lastPushRegistrationError = '';
+              if (serverPublicKey) {
+                try { localStorage.setItem('atrios_vapid_pub_synced', serverPublicKey); } catch {}
+              }
+              console.log('[PushService] Web Push subscription synced with backend:', metadata.companyId);
+            } else {
+              lastPushRegistrationError = `Backend /api/push/subscribe retornou status ${res.status}`;
+              console.warn('[PushService] Backend rejected /api/push/subscribe with status:', res.status);
+            }
+          }
+        } catch (err: any) {
+          lastPushRegistrationError = err?.message || String(err);
+          console.warn('[PushService] Error registering Web Push:', err?.message || err);
+        }
+      }
+    }
+
+    // 2. Firebase Cloud Messaging (FCM) registration (after VAPID subscription is secured)
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        fcmToken = await requestFcmToken();
+        if (fcmToken) {
+          const payload = {
+            token: fcmToken,
+            companyId: metadata.companyId || 'guest',
+            plan: metadata.plan || 'free',
+            email: metadata.email || '',
+            role: metadata.role || (metadata.companyId === 'master' ? 'master' : 'user'),
+            phone: metadata.phone || '',
+            name: metadata.name || metadata.companyName || '',
+            locale: resolveDeviceLocale(metadata.locale)
+          };
+
+          const res = await fetch('/api/push/fcm-subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+          if (res.ok) {
+            fcmSuccess = true;
+            console.log('[PushService] FCM token synced with backend:', metadata.companyId);
+          }
+        }
+      }
+    } catch (fcmErr: any) {
+      console.warn('[PushService] FCM sync skipped:', fcmErr.message || fcmErr);
+    }
+
+    return { webSuccess, fcmSuccess, subscription, fcmToken, error: lastPushRegistrationError || undefined };
+  })();
+
+  registerInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (registerInFlight === run) {
+      registerInFlight = null;
+    }
+  }
+}
+
+
+
+/**
+ * Requests push permission and automatically synchronizes subscriptions
+ */
+export async function requestPushPermissionAndRegister(metadata: PushSubscriptionMetadata = {}): Promise<NotificationPermission> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'denied';
+  }
+
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      await registerPushSubscription(metadata);
+    }
+    return perm;
+  } catch (err) {
+    console.error('[PushService] Permission request failed:', err);
+    return 'denied';
+  }
+}
+
+/**
+ * Persists the user's chosen language directly for the Service Worker (IndexedDB + CacheStorage + postMessage)
+ * so background notifications received while the app is closed always resolve the chosen language.
+ */
+export async function persistSwDeviceLocale(locale: string): Promise<void> {
+  if (typeof window === 'undefined' || !locale || !locale.trim()) return;
+  const cleanLocale = locale.trim();
+
+  // 1. IndexedDB (sobrevive ao encerramento do app e limpezas de CacheStorage OTA)
+  try {
+    if ('indexedDB' in window) {
+      await new Promise<void>((resolve) => {
+        try {
+          const req = indexedDB.open('atrios_sw_prefs', 1);
+          req.onupgradeneeded = (e: any) => {
+            try {
+              const db = e.target.result;
+              if (!db.objectStoreNames.contains('prefs')) {
+                db.createObjectStore('prefs');
+              }
+            } catch {}
+          };
+          req.onsuccess = (e: any) => {
+            try {
+              const db = e.target.result;
+              const tx = db.transaction('prefs', 'readwrite');
+              tx.objectStore('prefs').put(cleanLocale, 'locale');
+              tx.oncomplete = () => {
+                try { db.close(); } catch {}
+                resolve();
+              };
+              tx.onerror = () => {
+                try { db.close(); } catch {}
+                resolve();
+              };
+            } catch {
+              resolve();
+            }
+          };
+          req.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+  } catch {}
+
+  // 2. CacheStorage backup
+  try {
+    if ('caches' in window) {
+      const cache = await caches.open('atrios-locale-v1');
+      await cache.put('/_atrios_locale', new Response(cleanLocale, { headers: { 'Content-Type': 'text/plain' } }));
+    }
+  } catch {}
+
+  // 3. Notificar imediatamente Service Workers ativos/instalando/em espera
+  try {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.controller?.postMessage({ type: 'SET_LOCALE', locale: cleanLocale });
+      const reg = (await navigator.serviceWorker.getRegistration('/')) || (await navigator.serviceWorker.getRegistration());
+      reg?.active?.postMessage({ type: 'SET_LOCALE', locale: cleanLocale });
+      reg?.waiting?.postMessage({ type: 'SET_LOCALE', locale: cleanLocale });
+      reg?.installing?.postMessage({ type: 'SET_LOCALE', locale: cleanLocale });
+    }
+  } catch {}
+}
+
+/**
+ * Syncs the device/user's chosen app locale to Service Worker storage and backend push subscriptions immediately
+ */
+export async function syncPushLocale(
+  locale: string,
+  metadata: Partial<PushSubscriptionMetadata> & { fcmToken?: string | null } = {}
+): Promise<void> {
+  if (typeof window === 'undefined' || !locale) return;
+
+  // Persistir imediatamente no SW mesmo antes da sincronização de rede ou permissão de push
+  void persistSwDeviceLocale(locale);
+
+  try {
+    let endpoint = '';
+    if ('serviceWorker' in navigator && 'PushManager' in window) {
+      try {
+        let reg =
+          (await navigator.serviceWorker.getRegistration('/')) ||
+          (await navigator.serviceWorker.getRegistration());
+        if (!reg) {
+          reg = await Promise.race<ServiceWorkerRegistration | undefined>([
+            navigator.serviceWorker.ready.catch(() => undefined),
+            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500))
+          ]);
+        }
+        const sub = await reg?.pushManager?.getSubscription().catch(() => null);
+        if (sub?.endpoint) {
+          endpoint = sub.endpoint;
+        }
+      } catch {}
+    }
+
+    let cachedFcmToken = '';
+    try {
+      cachedFcmToken = localStorage.getItem('atrios_fcm_token') || '';
+    } catch {}
+
+    const token = metadata.fcmToken || cachedFcmToken || '';
+    const companyId = metadata.companyId || '';
+    const email = metadata.email || '';
+    const phone = metadata.phone || '';
+
+    if (!endpoint && !token && (!companyId || companyId === 'guest') && !email && !phone) {
+      return;
+    }
+
+    await fetch('/api/push/update-locale', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        locale,
+        endpoint: endpoint || undefined,
+        token: token || undefined,
+        companyId: companyId || undefined,
+        email: email || undefined,
+        phone: phone || undefined
+      })
+    }).catch(() => {});
+  } catch {
+    // Non-blocking sync
+  }
+}
+
+/**
+ * Dispatches an in-app visual toast balloon notification AND a native system bar notification
+ */
+export function triggerInAppPush(title: string, body: string, data?: any) {
+  triggerPushNotificationSubmit(title, body, data);
+}
+
+/**
+ * Reproduz um sino/som de notificação nítido via Web Audio API (sem arquivos externos ou latência de rede)
+ */
+export function playNotificationChime() {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    // Nota 1 (E5 - 659.25Hz)
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(659.25, now);
+    gain1.gain.setValueAtTime(0.3, now);
+    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.3);
+
+    // Nota 2 (A5 - 880Hz)
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(880, now + 0.12);
+    gain2.gain.setValueAtTime(0.35, now + 0.12);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(now + 0.12);
+    osc2.stop(now + 0.55);
+  } catch (e) {
+    // Restrição de autoplay do navegador antes de interação
+  }
+}
+
+const TAG_DEDUP_WINDOW_MS = 30000;
+const CONTENT_DEDUP_WINDOW_MS = 3000;
+const recentPushMemoryMap = new Map<string, number>();
+
+export function getDeterministicPushTag(title: string, body: string): string {
+  const raw = `${(title || '').trim()}::${(body || '').trim()}`;
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = ((hash << 5) - hash) + raw.charCodeAt(i);
+    hash |= 0;
+  }
+  return `atrios-push-${Math.abs(hash).toString(36)}`;
+}
+
+function isDuplicateClientPush(title: string, body: string, data?: any): boolean {
+  const now = Date.now();
+  const explicitTag = data?.tag ? `tag:${String(data.tag).trim()}` : '';
+  const explicitId = data?.id ? `id:${String(data.id).trim()}` : '';
+  const contentKey = `txt:${(title || '').trim().toLowerCase()}::${(body || '').trim().toLowerCase()}`;
+
+  const checks: Array<{ key: string; windowMs: number }> = [];
+  if (explicitTag) checks.push({ key: explicitTag, windowMs: TAG_DEDUP_WINDOW_MS });
+  if (explicitId) checks.push({ key: explicitId, windowMs: TAG_DEDUP_WINDOW_MS });
+  checks.push({ key: contentKey, windowMs: CONTENT_DEDUP_WINDOW_MS });
+
+  for (const { key, windowMs } of checks) {
+    const lastMem = recentPushMemoryMap.get(key) || 0;
+    if (now - lastMem < windowMs) {
+      return true;
+    }
+  }
+
+  try {
+    const raw = localStorage.getItem('atrios_recent_push_dedup');
+    const parsed: Record<string, number> = raw ? JSON.parse(raw) : {};
+    const cleaned: Record<string, number> = {};
+    for (const [k, ts] of Object.entries(parsed)) {
+      if (typeof ts === 'number' && now - ts < TAG_DEDUP_WINDOW_MS) {
+        cleaned[k] = ts;
+      }
+    }
+    for (const { key, windowMs } of checks) {
+      if (cleaned[key] && now - cleaned[key] < windowMs) {
+        return true;
+      }
+    }
+    for (const { key } of checks) {
+      cleaned[key] = now;
+    }
+    localStorage.setItem('atrios_recent_push_dedup', JSON.stringify(cleaned));
+  } catch {
+    // Ignorar erros de storage
+  }
+
+  for (const { key } of checks) {
+    recentPushMemoryMap.set(key, now);
+  }
+  if (recentPushMemoryMap.size > 50) {
+    for (const [k, ts] of recentPushMemoryMap.entries()) {
+      if (now - ts >= TAG_DEDUP_WINDOW_MS) {
+        recentPushMemoryMap.delete(k);
+      }
+    }
+  }
+  return false;
+}
+
+const SYS_NOTIF_CACHE_KEY = 'atrios_sys_notif_cache_v1';
+
+function readSysNotifCache(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(SYS_NOTIF_CACHE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSysNotifCache(cache: Record<string, string>) {
+  try {
+    const entries = Object.entries(cache);
+    const trimmed = entries.length > 150 ? Object.fromEntries(entries.slice(-120)) : cache;
+    localStorage.setItem(SYS_NOTIF_CACHE_KEY, JSON.stringify(trimmed));
+  } catch {}
+}
+
+export async function translateSystemNotificationPair(
+  title: string,
+  body: string,
+  targetLocale?: string,
+  sourceLang = 'pt'
+): Promise<{ title: string; body: string }> {
+  const resolved = (targetLocale || resolveDeviceLocale() || 'pt-PT').trim();
+  const lower = resolved.toLowerCase();
+  if (lower.startsWith('pt')) {
+    return { title, body };
+  }
+
+  const shortLang = lower.split('-')[0];
+  if (sourceLang !== 'auto' && String(sourceLang).toLowerCase().startsWith(shortLang)) {
+    return { title, body };
+  }
+
+  const cache = readSysNotifCache();
+  const titleKey = `${shortLang}::${title}`;
+  const bodyKey = `${shortLang}::${body}`;
+  const cachedTitle = cache[titleKey];
+  const cachedBody = cache[bodyKey];
+
+  if ((!title || cachedTitle) && (!body || cachedBody)) {
+    return {
+      title: cachedTitle || title,
+      body: cachedBody || body
+    };
+  }
+
+  const translateField = async (txt: string, cKey: string): Promise<string> => {
+    if (!txt || !txt.trim()) return txt;
+    if (cache[cKey]) return cache[cKey];
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      const resp = await fetch('/api/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: txt,
+          sourceLang: sourceLang || 'pt',
+          targetLang: shortLang,
+          context: 'notification'
+        }),
+        signal: controller.signal
+      }).finally(() => clearTimeout(timer));
+
+      if (!resp.ok) return txt;
+      const json = await resp.json();
+      const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
+      if (translated && json?.engine !== 'fallback') {
+        cache[cKey] = translated;
+        writeSysNotifCache(cache);
+      }
+      return translated || txt;
+    } catch {
+      return txt;
+    }
+  };
+
+  try {
+    const [finalTitle, finalBody] = await Promise.race([
+      Promise.all([translateField(title, titleKey), translateField(body, bodyKey)]),
+      new Promise<[string, string]>((resolve) => setTimeout(() => resolve([title, body]), 2600))
+    ]);
+    return { title: finalTitle, body: finalBody };
+  } catch {
+    return { title, body };
+  }
+}
+
+function dispatchLocalizedPushOutput(finalTitle: string, finalBody: string, data?: any) {
+  const notificationTag =
+    (data?.tag && String(data.tag).trim()) ||
+    getDeterministicPushTag(finalTitle, finalBody);
+
+  // 0. Reproduzir toque sonoro de notificação
+  playNotificationChime();
+
+  // 1. Disparar o balão informativo in-app (já localizado para evitar retradução)
+  try {
+    window.dispatchEvent(
+      new CustomEvent('in_app_push_toast', {
+        detail: {
+          id: String(Date.now() + Math.random()),
+          title: finalTitle,
+          body: finalBody,
+          data: { ...(data || {}), alreadyLocalized: true },
+          alreadyLocalized: true,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+      })
+    );
+  } catch (err) {
+    console.error('Erro ao disparar balão in-app:', err);
+  }
+
+  // 2. Disparar notificação nativa na barra do sistema do telemóvel/computador
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    const showDeviceNotification = async () => {
+      const notificationOptions: any = {
+        body: finalBody,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        vibrate: [200, 100, 200, 100, 300],
+        tag: notificationTag,
+        renotify: true,
+        requireInteraction: false,
+        data: data || {
+          dateOfArrival: Date.now(),
+          url: '/'
+        }
+      };
+
+      const simpleOptions = {
+        body: finalBody,
+        icon: '/pwa-192x192.png',
+        tag: notificationTag,
+        data: notificationOptions.data
+      };
+
+      if ('serviceWorker' in navigator) {
+        try {
+          const existingReg = (await navigator.serviceWorker.getRegistration('/')) || (await navigator.serviceWorker.getRegistration());
+          const reg = existingReg?.active
+            ? existingReg
+            : await Promise.race<ServiceWorkerRegistration | null>([
+                navigator.serviceWorker.ready.catch(() => null),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500))
+              ]);
+          if (reg && typeof reg.showNotification === 'function') {
+            try {
+              await reg.showNotification(finalTitle, notificationOptions);
+              return;
+            } catch {
+              await reg.showNotification(finalTitle, simpleOptions);
+              return;
+            }
+          }
+        } catch {
+          // Fall through to window Notification
+        }
+      }
+
+      try {
+        new Notification(finalTitle, notificationOptions);
+      } catch {
+        try {
+          new Notification(finalTitle, simpleOptions);
+        } catch {}
+      }
+    };
+
+    if (Notification.permission === 'granted') {
+      void showDeviceNotification();
+    } else if (Notification.permission === 'default') {
+      Notification.requestPermission().then(perm => {
+        if (perm === 'granted') {
+          void showDeviceNotification();
+        }
+      }).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Triggers both in-app toast AND native device notification bar push
+ */
+export function triggerPushNotificationSubmit(title: string, body: string, data?: any) {
+  if (typeof window === 'undefined' || !title || !body) return;
+
+  // Desduplicação entre Realtime, FCM e chamadas locais sem bloquear entregas em segundo plano/app fechado
+  if (isDuplicateClientPush(title, body, data)) {
+    return;
+  }
+
+  const activeLocale = data?.targetLocale || resolveDeviceLocale();
+  const skipTranslate = Boolean(data?.alreadyLocalized) || activeLocale.toLowerCase().startsWith('pt');
+
+  if (skipTranslate) {
+    dispatchLocalizedPushOutput(title, body, data);
+    return;
+  }
+
+  void translateSystemNotificationPair(title, body, activeLocale, data?.sourceLang || 'pt').then((loc) => {
+    dispatchLocalizedPushOutput(loc.title || title, loc.body || body, {
+      ...(data || {}),
+      alreadyLocalized: true
+    });
+  });
+}
+

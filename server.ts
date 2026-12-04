@@ -1,0 +1,3385 @@
+console.log(">>> SERVER INITIALIZING...");
+
+process.on("uncaughtException", (err) => {
+  console.error("UNCAUGHT EXCEPTION:", err);
+  process.exit(1);
+});
+
+process.on("unhandledRejection", (reason, promise) => {
+  console.error("UNHANDLED REJECTION at:", promise, "reason:", reason);
+  process.exit(1);
+});
+
+import express from "express";
+import { createServer as createViteServer } from "vite";
+import Stripe from "stripe";
+import { createClient } from "@supabase/supabase-js";
+import dotenv from "dotenv";
+import path from "path";
+import { fileURLToPath } from "url";
+import webPush from "web-push";
+import fs from "fs";
+import { sendFcmNotification } from "./services/firebase-admin.js";
+import { translateText, normalizeLangCode } from "./services/geminiService.js";
+
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Carregar ou gerar chaves VAPID estáveis e persistentes para PWA Offline Push
+const DEFAULT_VAPID = {
+  publicKey: "BDbP6H-i86jr1AR9GpbUJ6oNxH69LPQE5cntwWdI7Ez01T_isAPCAIyfFirzco3MLpTr9G1EWf-4z8-qqhzvMQU",
+  privateKey: "U6TDY19IqDqB8VOsu9JyQ2tzDbU_i3jwtzTD6aEQJd0"
+};
+
+let vapidKeys: { publicKey: string; privateKey: string };
+const vapidFilePath = path.join(process.cwd(), "vapid_keys.json");
+
+if (fs.existsSync(vapidFilePath)) {
+  try {
+    vapidKeys = JSON.parse(fs.readFileSync(vapidFilePath, "utf8"));
+    console.log("[PWA Push] Loaded stable, existing VAPID keys successfully.");
+  } catch (e) {
+    console.error("[PWA Push] Error reading vapid_keys.json, using stable default keys...", e);
+    vapidKeys = DEFAULT_VAPID;
+  }
+} else {
+  vapidKeys = DEFAULT_VAPID;
+  try {
+    fs.writeFileSync(vapidFilePath, JSON.stringify(vapidKeys), "utf8");
+    console.log("[PWA Push] Created stable vapid_keys.json on disk.");
+  } catch (err) {
+    console.warn("[PWA Push] Could not write vapid_keys.json to disk (read-only filesystem?), using stable memory keys.");
+  }
+}
+
+webPush.setVapidDetails(
+  "mailto:suporte@atrios.app",
+  vapidKeys.publicKey,
+  vapidKeys.privateKey
+);
+
+console.log("Starting server with environment check:");
+console.log("- STRIPE_SECRET_KEY:", process.env.STRIPE_SECRET_KEY ? "Present" : "Missing");
+console.log("- STRIPE_MONTHLY_PRICE_ID:", process.env.STRIPE_MONTHLY_PRICE_ID ? "Present" : "Missing");
+console.log("- STRIPE_ANNUAL_PRICE_ID:", process.env.STRIPE_ANNUAL_PRICE_ID ? "Present" : "Missing");
+console.log("- SUPABASE_URL:", process.env.SUPABASE_URL ? "Present" : "Missing");
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "");
+
+const supabase = createClient(
+  process.env.SUPABASE_URL || "",
+  process.env.SUPABASE_SERVICE_ROLE_KEY || ""
+);
+
+const unsupportedPushSubColumns = new Set<string>();
+let lastPushDbStatus: {
+  status: 'unknown' | 'ok' | 'error' | 'timeout' | 'disabled' | 'no_table' | 'quota_restricted';
+  error?: string;
+  count?: number;
+  checkedAt?: string;
+} = { status: 'unknown' };
+
+const pushTranslationCache = new Map<string, { title: string; body: string; expiresAt: number }>();
+const PUSH_TRANSLATION_TTL_MS = 6 * 60 * 60 * 1000;
+
+function normalizePushTargetLocale(rawLocale?: string): string {
+  if (!rawLocale || typeof rawLocale !== 'string') return 'pt';
+  const clean = rawLocale.trim().toLowerCase();
+  if (!clean || clean.startsWith('pt')) return 'pt';
+  const code = normalizeLangCode(clean);
+  return code === 'auto' ? 'pt' : code;
+}
+
+async function translatePushContent(
+  title: string,
+  body: string,
+  targetLangRaw: string,
+  sourceLangRaw: string = 'pt'
+): Promise<{ title: string; body: string }> {
+  const cleanTitle = (title || '').trim();
+  const cleanBody = (body || '').trim();
+  const sourceCode = normalizePushTargetLocale(sourceLangRaw === 'auto' ? '' : sourceLangRaw);
+  const targetCode = normalizePushTargetLocale(targetLangRaw);
+
+  if (sourceLangRaw !== 'auto' && sourceCode === targetCode) {
+    return { title, body };
+  }
+
+  const cacheKey = `${sourceLangRaw === 'auto' ? 'auto' : sourceCode}::${targetCode}::${cleanTitle}::${cleanBody}`;
+  const cached = pushTranslationCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { title: cached.title, body: cached.body };
+  }
+
+  try {
+    const sl = sourceLangRaw === 'auto' ? 'auto' : sourceCode;
+    const translationPromise = Promise.all([
+      cleanTitle
+        ? translateText({ text: cleanTitle, sourceLang: sl, targetLang: targetCode, context: 'notification' })
+        : Promise.resolve({ translatedText: '' }),
+      cleanBody
+        ? translateText({ text: cleanBody, sourceLang: sl, targetLang: targetCode, context: 'notification' })
+        : Promise.resolve({ translatedText: '' })
+    ]);
+
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`Push translation timeout (${targetCode})`)), 4000)
+    );
+
+    const [tRes, bRes] = await Promise.race([translationPromise, timeoutPromise]);
+    const finalTitle = (tRes as any)?.translatedText?.trim() || title;
+    const finalBody = (bRes as any)?.translatedText?.trim() || body;
+
+    pushTranslationCache.set(cacheKey, {
+      title: finalTitle,
+      body: finalBody,
+      expiresAt: Date.now() + PUSH_TRANSLATION_TTL_MS
+    });
+    if (pushTranslationCache.size > 500) {
+      const now = Date.now();
+      for (const [k, v] of pushTranslationCache.entries()) {
+        if (v.expiresAt <= now) pushTranslationCache.delete(k);
+      }
+      if (pushTranslationCache.size > 500) {
+        const firstKey = pushTranslationCache.keys().next().value;
+        if (firstKey) pushTranslationCache.delete(firstKey);
+      }
+    }
+
+    return { title: finalTitle, body: finalBody };
+  } catch (err: any) {
+    console.warn(`[Push Translate Fallback -> ${targetCode}]`, err?.message || err);
+    return { title, body };
+  }
+}
+
+async function enrichMissingSubscriptionLocales(subs: any[]) {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY || !Array.isArray(subs) || subs.length === 0) {
+    return;
+  }
+
+  const candidateSubs = subs.filter(
+    s => s && ((s.companyId && s.companyId !== 'guest' && s.companyId !== 'master') || s.email)
+  );
+  if (candidateSubs.length === 0) return;
+
+  const companyIds = Array.from(
+    new Set(
+      candidateSubs
+        .map(s => String(s.companyId || '').trim())
+        .filter(id => id && id !== 'guest' && id !== 'master')
+    )
+  );
+  const emails = Array.from(
+    new Set(candidateSubs.map(s => String(s.email || '').trim().toLowerCase()).filter(Boolean))
+  );
+  if (companyIds.length === 0 && emails.length === 0) return;
+
+  try {
+    const queries: Promise<any>[] = [];
+    if (companyIds.length > 0) {
+      queries.push(Promise.resolve(supabase.from("companies").select("*").in("id", companyIds.slice(0, 100))));
+    }
+    if (emails.length > 0) {
+      queries.push(Promise.resolve(supabase.from("companies").select("*").in("email", emails.slice(0, 100))));
+    }
+
+    const results: any[] = await Promise.race([
+      Promise.all(queries),
+      new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 1500))
+    ]);
+
+    const companyById = new Map<string, { locale: string; updatedMs: number }>();
+    const companyByEmail = new Map<string, { locale: string; updatedMs: number }>();
+
+    results.forEach((res) => {
+      if (res?.data && Array.isArray(res.data)) {
+        res.data.forEach((row: any) => {
+          const loc = row?.lastLocale || row?.last_locale || row?.lastlocale;
+          if (loc && typeof loc === 'string' && loc.trim()) {
+            const updatedMs = new Date(row?.updated_at || row?.updatedAt || row?.last_seen_at || 0).getTime() || 0;
+            const entry = { locale: loc.trim(), updatedMs };
+            if (row.id) companyById.set(String(row.id).toLowerCase().trim(), entry);
+            if (row.email) companyByEmail.set(String(row.email).toLowerCase().trim(), entry);
+          }
+        });
+      }
+    });
+
+    candidateSubs.forEach((sub) => {
+      const cIdKey = String(sub.companyId || '').toLowerCase().trim();
+      const emailKey = String(sub.email || '').toLowerCase().trim();
+      const companyEntry = companyById.get(cIdKey) || companyByEmail.get(emailKey);
+      if (!companyEntry?.locale) return;
+
+      const currentLoc = String(sub.locale || '').trim();
+      const subUpdatedMs = new Date(sub?.updatedAt || sub?.createdAt || 0).getTime() || 0;
+
+      // Apply company's saved locale when subscription locale is missing, defaulted to PT while company chose another language,
+      // or when the company record was updated more recently than the subscription.
+      if (
+        !currentLoc ||
+        (currentLoc.toLowerCase().startsWith('pt') && !companyEntry.locale.toLowerCase().startsWith('pt')) ||
+        (companyEntry.updatedMs > subUpdatedMs && companyEntry.locale !== currentLoc)
+      ) {
+        sub.locale = companyEntry.locale;
+      }
+    });
+  } catch {
+    // Non-blocking enrichment
+  }
+}
+
+// Helper resiliente para salvar subscrição/token no Supabase (com embedding de metadados e cache de colunas ausentes)
+async function saveSubscriptionToSupabase(
+  record: {
+    endpoint?: string;
+    subscription?: any;
+    token?: string;
+    companyId: string;
+    plan: string;
+    email?: string;
+    role?: string;
+    phone?: string;
+    name?: string;
+    companyName?: string;
+    locale?: string;
+    createdAt?: string;
+    updatedAt?: string;
+  },
+  options?: { skipCacheInvalidate?: boolean }
+) {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    console.warn("[Supabase Push] Supabase URL or Key missing. Skipping DB save.");
+    return;
+  }
+
+  const idValue = record.token || record.endpoint || record.subscription?.endpoint;
+  if (!idValue) return;
+
+  const nowIso = new Date().toISOString();
+  const createdIso = record.createdAt || nowIso;
+  const updatedIso = record.updatedAt || nowIso;
+
+  const metaPayload = {
+    companyId: record.companyId || 'guest',
+    plan: record.plan || 'free',
+    email: record.email || '',
+    role: record.role || (record.companyId === 'master' ? 'master' : 'user'),
+    phone: record.phone || '',
+    name: record.name || record.companyName || '',
+    locale: record.locale || 'pt-PT',
+    createdAt: createdIso,
+    updatedAt: updatedIso
+  };
+
+  let serializedSub: string | null = null;
+  if (record.subscription) {
+    const rawSub = typeof record.subscription === 'string'
+      ? (() => { try { return JSON.parse(record.subscription); } catch { return null; } })()
+      : record.subscription;
+    if (rawSub && typeof rawSub === 'object') {
+      const { _atriosMeta: _oldMeta, ...cleanSub } = rawSub;
+      serializedSub = JSON.stringify({ ...cleanSub, _atriosMeta: metaPayload });
+    } else {
+      serializedSub = typeof record.subscription === 'string' ? record.subscription : JSON.stringify(record.subscription);
+    }
+  } else if (record.token) {
+    serializedSub = JSON.stringify({ _atriosMeta: metaPayload });
+  }
+
+  const fullPayload: Record<string, any> = {
+    id: idValue,
+    subscription: serializedSub,
+    token: record.token || null,
+    plan: metaPayload.plan,
+    companyId: metaPayload.companyId,
+    company_id: metaPayload.companyId,
+    companyid: metaPayload.companyId,
+    email: metaPayload.email || null,
+    role: metaPayload.role,
+    phone: metaPayload.phone || null,
+    name: metaPayload.name || null,
+    locale: metaPayload.locale,
+    created_at: createdIso,
+    updated_at: updatedIso
+  };
+
+  for (const col of unsupportedPushSubColumns) {
+    delete fullPayload[col];
+  }
+
+  const tryUpsert = async (data: Record<string, any>): Promise<any> => {
+    try {
+      const { error } = await supabase.from("push_subscriptions").upsert(data);
+      if (!error) {
+        console.log(`[Supabase Push Sync] Salvo com sucesso para ${metaPayload.companyId} (${metaPayload.role})`);
+        return { success: true };
+      }
+
+      if (error.message?.includes("exceed_egress_quota") || error.message?.includes("restricted") || (error as any).status === 402) {
+        console.log("[Supabase Push Sync] Cota do Supabase restrita. Subscrição preservada localmente no disco.");
+        lastPushDbStatus = { status: 'quota_restricted', error: error.message, checkedAt: new Date().toISOString() };
+        return { success: false, quotaRestricted: true };
+      }
+
+      if (error.code === 'PGRST116' || error.message?.includes("relation") || error.message?.includes("does not exist")) {
+        console.warn("[Supabase Push Sync] A tabela 'push_subscriptions' não existe no Supabase. Fallback para JSON local.");
+        lastPushDbStatus = { status: 'no_table', error: error.message, checkedAt: new Date().toISOString() };
+        return { success: false, noTable: true };
+      }
+
+      if (error.code === 'PGRST204' || error.message?.includes("column")) {
+        const match = error.message.match(/Could not find the '(.+)' column/) || error.message.match(/column "(.+)" of relation/);
+        const missingColumn = match ? match[1] : null;
+        if (missingColumn && data[missingColumn] !== undefined) {
+          unsupportedPushSubColumns.add(missingColumn);
+          const nextData = { ...data };
+          delete nextData[missingColumn];
+          return await tryUpsert(nextData);
+        }
+      }
+
+      console.warn(`[Supabase Push Sync Warn] Erro ao salvar subscrição:`, error.message);
+      lastPushDbStatus = { status: 'error', error: error.message, checkedAt: new Date().toISOString() };
+      return { success: false, error };
+    } catch (err: any) {
+      console.error("[Supabase Push Sync Exception]", err.message || err);
+      return { success: false, error: err };
+    }
+  };
+
+  await tryUpsert(fullPayload);
+  if (!options?.skipCacheInvalidate) {
+    invalidateSubCache();
+  }
+}
+
+// Helper para limpar automaticamente subscrições inativas muito antigas (com mais de 180 dias) do Supabase
+async function pruneOldSubscriptionsFromSupabase() {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+  try {
+    const hundredEightyDaysAgo = new Date(Date.now() - 180 * 24 * 60 * 60 * 1000).toISOString();
+    supabase
+      .from("push_subscriptions")
+      .delete()
+      .lt("created_at", hundredEightyDaysAgo)
+      .then(({ error }) => {
+        if (!error) console.log("[Supabase Prune] Subscrições inativas (>180 dias) limpas.");
+      }, e => console.warn("[Supabase Prune Async Error]", e));
+  } catch (err: any) {
+    console.error("[Supabase Prune Exception]", err.message || err);
+  }
+}
+
+// Helper resiliente para salvar mensagem do Tradutor / Sala no Supabase
+async function saveTranslationMessageToSupabase(record: {
+  id: string;
+  roomId: string;
+  sender: string;
+  senderName?: string;
+  originalText: string;
+  translatedText: string;
+  sourceLang: string;
+  targetLang: string;
+  companyId?: string;
+  audioUrl?: string;
+  timestamp?: string;
+}) {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return;
+  }
+
+  const payload: any = {
+    id: record.id,
+    room_id: record.roomId,
+    company_id: record.companyId || null,
+    sender: record.sender || 'user',
+    sender_name: record.senderName || null,
+    original_text: record.originalText || '',
+    translated_text: record.translatedText || '',
+    source_lang: record.sourceLang || 'pt',
+    target_lang: record.targetLang || 'en',
+    audio_url: record.audioUrl || null,
+    created_at: record.timestamp || new Date().toISOString()
+  };
+
+  const tryUpsert = async (data: any): Promise<any> => {
+    try {
+      const { error } = await supabase.from("translation_messages").upsert(data);
+      if (!error) {
+        console.log(`[Supabase Translation Sync] Mensagem ${record.id} salva no Supabase (sala: ${record.roomId})`);
+        return { success: true };
+      }
+      
+      if (error.message?.includes("exceed_egress_quota") || error.message?.includes("restricted") || (error as any).status === 402) {
+        console.log("[Supabase Translation Sync] Cota do Supabase restrita. Usando armazenamento em memória.");
+        return { success: false, quotaRestricted: true };
+      }
+      
+      // Se a tabela não existir, falhar silenciosamente sem quebrar a execução
+      if (error.code === 'PGRST116' || error.message?.includes("relation") || error.message?.includes("does not exist")) {
+        console.warn("[Supabase Translation Sync] Tabela 'translation_messages' ainda não existe no Supabase. Usando armazenamento em memória.");
+        return { success: false, noTable: true };
+      }
+
+      // Se der coluna não encontrada, tenta remover e reenviar
+      if (error.code === 'PGRST204' || error.message?.includes("column")) {
+        const match = error.message.match(/Could not find the '(.+)' column/) || error.message.match(/column "(.+)" of relation/);
+        const missingColumn = match ? match[1] : null;
+        if (missingColumn && data[missingColumn] !== undefined) {
+          const nextData = { ...data };
+          delete nextData[missingColumn];
+          return await tryUpsert(nextData);
+        }
+      }
+      return { success: false, error };
+    } catch (err: any) {
+      console.warn("[Supabase Translation Sync Exception]", err.message || err);
+      return { success: false, error: err };
+    }
+  };
+
+  await tryUpsert(payload);
+}
+
+// Cache em memória de subscrições para entregas ultrarrápidas com 0ms de latência
+let cachedPushSubs: { web: any[], fcm: any[] } = loadLocalSubscriptions();
+let lastSubCacheTime = Date.now();
+const SUB_CACHE_TTL = 60000; // 60 segundos de intervalo de atualização em background
+
+function invalidateSubCache() {
+  // Recarrega do disco preservando registros mais recentes que já estejam em memória
+  const disk = loadLocalSubscriptions();
+  const getTs = (r: any) => new Date(r?.updatedAt || r?.createdAt || 0).getTime() || 0;
+
+  const webMap = new Map<string, any>();
+  disk.web.forEach((w) => {
+    const ep = w?.subscription?.endpoint;
+    if (ep) webMap.set(ep, w);
+  });
+  (cachedPushSubs?.web || []).forEach((w) => {
+    const ep = w?.subscription?.endpoint;
+    if (!ep) return;
+    const prev = webMap.get(ep);
+    if (!prev || getTs(w) >= getTs(prev)) {
+      webMap.set(ep, prev ? mergeSubRecord(w, prev) : w);
+    }
+  });
+
+  const fcmMap = new Map<string, any>();
+  disk.fcm.forEach((f) => {
+    if (f?.token) fcmMap.set(f.token, f);
+  });
+  (cachedPushSubs?.fcm || []).forEach((f) => {
+    if (!f?.token) return;
+    const prev = fcmMap.get(f.token);
+    if (!prev || getTs(f) >= getTs(prev)) {
+      fcmMap.set(f.token, prev ? mergeSubRecord(f, prev) : f);
+    }
+  });
+
+  cachedPushSubs = {
+    web: Array.from(webMap.values()),
+    fcm: Array.from(fcmMap.values())
+  };
+  lastSubCacheTime = Date.now();
+}
+
+function updateSubCacheImmediate(newWeb?: any, newFcm?: any) {
+  if (newWeb && newWeb.subscription?.endpoint) {
+    const idx = cachedPushSubs.web.findIndex(w => w?.subscription?.endpoint === newWeb.subscription.endpoint);
+    if (idx > -1) {
+      cachedPushSubs.web[idx] = newWeb;
+    } else {
+      cachedPushSubs.web.push(newWeb);
+    }
+  }
+  if (newFcm && newFcm.token) {
+    const idx = cachedPushSubs.fcm.findIndex(f => f?.token === newFcm.token);
+    if (idx > -1) {
+      cachedPushSubs.fcm[idx] = newFcm;
+    } else {
+      cachedPushSubs.fcm.push(newFcm);
+    }
+  }
+}
+
+function getSubscriptionsImmediate(): { web: any[], fcm: any[] } {
+  if (cachedPushSubs && (cachedPushSubs.web.length > 0 || cachedPushSubs.fcm.length > 0)) {
+    return cachedPushSubs;
+  }
+  cachedPushSubs = loadLocalSubscriptions();
+  return cachedPushSubs;
+}
+
+function parseSubRows(data: any[]): { web: any[], fcm: any[] } {
+  const web: any[] = [];
+  const fcm: any[] = [];
+  data.forEach((row: any) => {
+    let rawSub = row.subscription;
+    if (typeof rawSub === 'string') {
+      try {
+        rawSub = JSON.parse(rawSub);
+      } catch (e) {
+        rawSub = null;
+      }
+    }
+
+    const meta = (rawSub && typeof rawSub === 'object' && rawSub._atriosMeta && typeof rawSub._atriosMeta === 'object')
+      ? rawSub._atriosMeta
+      : {};
+
+    const rowCompanyId = row.company_id || row.companyId || row.companyid;
+    const metaCompanyId = meta.companyId;
+    const companyId = (rowCompanyId && rowCompanyId !== 'guest')
+      ? rowCompanyId
+      : (metaCompanyId && metaCompanyId !== 'guest' ? metaCompanyId : (rowCompanyId || metaCompanyId || "guest"));
+
+    const rowPlan = row.plan;
+    const metaPlan = meta.plan;
+    const plan = (rowPlan && rowPlan !== 'free')
+      ? rowPlan
+      : (metaPlan && metaPlan !== 'free' ? metaPlan : (rowPlan || metaPlan || "free"));
+
+    const email = row.email || meta.email || "";
+    const rawRole = (row.role && row.role !== 'guest') ? row.role : (meta.role && meta.role !== 'guest' ? meta.role : (row.role || meta.role));
+    const role = rawRole || (companyId === 'master' ? 'master' : 'user');
+    const phone = row.phone || meta.phone || "";
+    const name = row.name || row.company_name || row.companyName || meta.name || "";
+    const locale = row.locale || meta.locale || "";
+    const createdAt = row.created_at || meta.createdAt || new Date().toISOString();
+    const updatedAt = row.updated_at || meta.updatedAt || createdAt;
+
+    if (row.token) {
+      fcm.push({
+        token: row.token,
+        companyId,
+        plan,
+        email,
+        role,
+        phone,
+        name,
+        locale,
+        createdAt,
+        updatedAt
+      });
+    }
+
+    if (rawSub && typeof rawSub === 'object' && rawSub.endpoint) {
+      const { _atriosMeta: _ignored, ...cleanSubscription } = rawSub;
+      web.push({
+        subscription: cleanSubscription,
+        companyId,
+        plan,
+        email,
+        role,
+        phone,
+        name,
+        locale,
+        createdAt,
+        updatedAt
+      });
+    }
+  });
+  return { web, fcm };
+}
+
+// Helper para carregar subscrições locais dos arquivos JSON em disco
+function loadLocalSubscriptions(): { web: any[], fcm: any[] } {
+  const web: any[] = [];
+  const fcm: any[] = [];
+
+  const subFile = path.join(process.cwd(), "push_subscriptions.json");
+  if (fs.existsSync(subFile)) {
+    try {
+      const data = JSON.parse(fs.readFileSync(subFile, "utf8"));
+      if (Array.isArray(data)) {
+        web.push(...data);
+      }
+    } catch (e) {}
+  }
+
+  const fcmSubFile = path.join(process.cwd(), "fcm_subscriptions.json");
+  if (fs.existsSync(fcmSubFile)) {
+    try {
+      const data = JSON.parse(fs.readFileSync(fcmSubFile, "utf8"));
+      if (Array.isArray(data)) {
+        fcm.push(...data);
+      }
+    } catch (e) {}
+  }
+
+  return { web, fcm };
+}
+
+function mergeSubRecord(primary: any, secondary: any) {
+  if (!primary) return secondary;
+  if (!secondary) return primary;
+  const pickCompanyId = (a?: string, b?: string) =>
+    (a && a !== 'guest') ? a : ((b && b !== 'guest') ? b : (a || b || 'guest'));
+  const pickPlan = (a?: string, b?: string) =>
+    (a && a !== 'free') ? a : ((b && b !== 'free') ? b : (a || b || 'free'));
+  const pickRole = (a?: string, b?: string, compId?: string) =>
+    (a && a !== 'guest') ? a : ((b && b !== 'guest') ? b : (a || b || (compId === 'master' ? 'master' : 'user')));
+
+  const primaryTime = new Date(primary?.updatedAt || primary?.createdAt || 0).getTime() || 0;
+  const secondaryTime = new Date(secondary?.updatedAt || secondary?.createdAt || 0).getTime() || 0;
+  const mergedLocale = primaryTime >= secondaryTime
+    ? (primary.locale || secondary.locale || "")
+    : (secondary.locale || primary.locale || "");
+
+  const mergedCompanyId = pickCompanyId(primary.companyId, secondary.companyId);
+  return {
+    ...secondary,
+    ...primary,
+    companyId: mergedCompanyId,
+    plan: pickPlan(primary.plan, secondary.plan),
+    email: primary.email || secondary.email || "",
+    role: pickRole(primary.role, secondary.role, mergedCompanyId),
+    phone: primary.phone || secondary.phone || "",
+    name: primary.name || secondary.name || "",
+    locale: mergedLocale,
+    createdAt: primary.createdAt || secondary.createdAt,
+    updatedAt: primary.updatedAt || secondary.updatedAt
+  };
+}
+
+// Helper resiliente para sincronizar subscrições do Supabase em background ou sob demanda
+async function fetchSubscriptionsFromSupabase(forceRefresh = false): Promise<{ web: any[], fcm: any[] }> {
+  const now = Date.now();
+  if (!forceRefresh && cachedPushSubs && (now - lastSubCacheTime < SUB_CACHE_TTL)) {
+    return cachedPushSubs;
+  }
+
+  const localFallback = loadLocalSubscriptions();
+
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    lastPushDbStatus = { status: 'disabled', checkedAt: new Date().toISOString() };
+    cachedPushSubs = localFallback;
+    lastSubCacheTime = now;
+    return cachedPushSubs;
+  }
+
+  try {
+    const fetchPromise = supabase.from("push_subscriptions").select("*");
+    const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve({ data: null, timeout: true }), 4500));
+    
+    const result: any = await Promise.race([fetchPromise, timeoutPromise]);
+    if (result.timeout) {
+      console.warn("[Supabase Push Fetch] Timeout (4.5s) ao consultar push_subscriptions.");
+      lastPushDbStatus = { status: 'timeout', error: 'Supabase select timeout after 4500ms', checkedAt: new Date().toISOString() };
+      if (cachedPushSubs.web.length === 0 && cachedPushSubs.fcm.length === 0) {
+        cachedPushSubs = localFallback;
+      }
+      lastSubCacheTime = now;
+      return cachedPushSubs;
+    }
+
+    if (result.error) {
+      console.warn("[Supabase Push Fetch Error]:", result.error.code || '', result.error.message || result.error);
+      lastPushDbStatus = { status: 'error', error: result.error.message || String(result.error), checkedAt: new Date().toISOString() };
+      if (cachedPushSubs.web.length === 0 && cachedPushSubs.fcm.length === 0) {
+        cachedPushSubs = localFallback;
+      }
+      lastSubCacheTime = now;
+      return cachedPushSubs;
+    }
+
+    if (result.data && Array.isArray(result.data)) {
+      lastPushDbStatus = { status: 'ok', count: result.data.length, checkedAt: new Date().toISOString() };
+      const dbParsed = parseSubRows(result.data);
+      const getRecordTime = (r: any) => new Date(r?.updatedAt || r?.createdAt || 0).getTime() || 0;
+
+      const webMap = new Map<string, any>();
+      dbParsed.web.forEach(w => {
+        const ep = w.subscription?.endpoint;
+        if (ep) webMap.set(ep, w);
+      });
+      localFallback.web.forEach(w => {
+        const ep = w.subscription?.endpoint;
+        if (!ep) return;
+        const existing = webMap.get(ep);
+        if (!existing) {
+          webMap.set(ep, w);
+        } else if (getRecordTime(w) >= getRecordTime(existing)) {
+          webMap.set(ep, mergeSubRecord(w, existing));
+        } else {
+          webMap.set(ep, mergeSubRecord(existing, w));
+        }
+      });
+
+      const fcmMap = new Map<string, any>();
+      dbParsed.fcm.forEach(f => {
+        if (f.token) fcmMap.set(f.token, f);
+      });
+      localFallback.fcm.forEach(f => {
+        if (!f.token) return;
+        const existing = fcmMap.get(f.token);
+        if (!existing) {
+          fcmMap.set(f.token, f);
+        } else if (getRecordTime(f) >= getRecordTime(existing)) {
+          fcmMap.set(f.token, mergeSubRecord(f, existing));
+        } else {
+          fcmMap.set(f.token, mergeSubRecord(existing, f));
+        }
+      });
+
+      cachedPushSubs = {
+        web: Array.from(webMap.values()),
+        fcm: Array.from(fcmMap.values())
+      };
+      lastSubCacheTime = now;
+      return cachedPushSubs;
+    }
+  } catch (err: any) {
+    console.warn("[Supabase Push Fetch Exception]:", err?.message || err);
+    lastPushDbStatus = { status: 'error', error: err?.message || String(err), checkedAt: new Date().toISOString() };
+    if (cachedPushSubs.web.length === 0 && cachedPushSubs.fcm.length === 0) {
+      cachedPushSubs = localFallback;
+    }
+    lastSubCacheTime = now;
+  }
+
+  if (cachedPushSubs.web.length === 0 && cachedPushSubs.fcm.length === 0) {
+    cachedPushSubs = localFallback;
+  }
+  lastSubCacheTime = now;
+  return cachedPushSubs;
+}
+
+// Persistent server-side Supabase Realtime channel for instant push broadcasts
+let serverPushChannel: any = null;
+function setupServerPushChannel() {
+  try {
+    serverPushChannel = supabase.channel('global-push-notifications');
+    serverPushChannel.subscribe((status: string) => {
+      if (status === 'SUBSCRIBED') {
+        console.log('[Server Push Realtime] Subscribed & ready for instant zero-latency broadcast');
+      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+        console.warn('[Server Push Realtime] Channel lost, reconnecting in 2s...');
+        setTimeout(setupServerPushChannel, 2000);
+      }
+    });
+  } catch (e) {
+    console.warn('[Server Push Realtime] Setup error:', e);
+  }
+}
+setupServerPushChannel();
+
+function getDeterministicPushTag(title: string, body: string): string {
+  const raw = `${(title || '').trim()}::${(body || '').trim()}`;
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = ((hash << 5) - hash) + raw.charCodeAt(i);
+    hash |= 0;
+  }
+  return `atrios-push-${Math.abs(hash).toString(36)}`;
+}
+
+function broadcastRealtimePush(title: string, body: string, targetAudience: string, extraData?: any) {
+  const dispatchTag =
+    (extraData?.tag && String(extraData.tag).trim()) ||
+    `atrios-push-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const payload = {
+    id: Math.random().toString(36).substr(2, 9).toUpperCase(),
+    title,
+    body,
+    targetAudience,
+    data: { ...(extraData || {}), tag: dispatchTag },
+    createdAt: new Date().toISOString()
+  };
+
+  try {
+    if (serverPushChannel) {
+      serverPushChannel.send({
+        type: 'broadcast',
+        event: 'push',
+        payload
+      }).catch((e: any) => console.warn('[Supabase Realtime Push Error]', e?.message || e));
+    } else {
+      const ch = supabase.channel('global-push-notifications');
+      ch.send({
+        type: 'broadcast',
+        event: 'push',
+        payload
+      }).catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[Supabase Realtime Channel Exception]', err);
+  }
+}
+
+// Pre-load push subscriptions into memory cache on boot
+fetchSubscriptionsFromSupabase().catch(() => {});
+
+async function startServer() {
+  try {
+    const app = express();
+    const PORT = process.env.PORT || 3000;
+
+  // Request logging
+  app.use((req, res, next) => {
+    console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
+    next();
+  });
+
+  // Garantir zero-cache HTTP para o Service Worker, Manifest e Versão OTA em navegadores e proxies (Render/CDN)
+  app.use((req, res, next) => {
+    if (
+      req.path === '/firebase-messaging-sw.js' ||
+      req.path === '/app_version.json' ||
+      req.path === '/manifest.json' ||
+      req.path === '/manifest.webmanifest'
+    ) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
+
+  // Webhook needs raw body - MUST be before express.json()
+  app.post(
+    "/api/webhook",
+    express.raw({ type: "application/json" }),
+    async (req, res) => {
+      const sig = req.headers["stripe-signature"] as string;
+      let event;
+
+      try {
+        event = stripe.webhooks.constructEvent(
+          req.body,
+          sig,
+          process.env.STRIPE_WEBHOOK_SECRET || ""
+        );
+      } catch (err: any) {
+        console.error(`Webhook Error: ${err.message}`);
+        return res.status(400).send(`Webhook Error: ${err.message}`);
+      }
+
+      // Handle the event
+      switch (event.type) {
+        case "checkout.session.completed": {
+          const session = event.data.object as Stripe.Checkout.Session;
+          const companyId = session.client_reference_id;
+          const planType = session.metadata?.planType;
+
+          if (companyId && planType) {
+            const isAnn = planType === 'premium_annual' || planType === 'annual';
+            const now = new Date();
+            let expiryDate = new Date();
+            if (isAnn) {
+              expiryDate.setFullYear(now.getFullYear() + 1);
+            } else {
+              expiryDate.setDate(now.getDate() + 30);
+            }
+
+            const { error } = await supabase
+              .from("companies")
+              .update({ 
+                plan: planType,
+                stripe_customer_id: session.customer as string,
+                stripe_subscription_id: session.subscription as string,
+                subscription_expires_at: expiryDate.toISOString()
+              })
+              .eq("id", companyId);
+            
+            if (error) console.error("Error updating company plan:", error);
+
+            try {
+              const amountTotal = (session.amount_total || (isAnn ? 8990 : 990)) / 100;
+              const amountBase = Math.round((amountTotal / 1.23) * 100) / 100;
+              const ivaAmount = Math.round((amountTotal - amountBase) * 100) / 100;
+
+              const { data: comp } = await supabase.from("companies").select("name").eq("id", companyId).single();
+              const companyName = comp?.name || "Cliente";
+
+              await supabase.from("transactions").insert({
+                id: Math.random().toString(36).substr(2, 9).toUpperCase(),
+                company_id: companyId,
+                company_name: companyName,
+                plan_type: planType,
+                amount: amountBase,
+                iva_amount: ivaAmount,
+                total_amount: amountTotal,
+                date: new Date().toISOString()
+              });
+            } catch (txErr) {
+              console.error("Error recording transaction in webhook:", txErr);
+            }
+          }
+          break;
+        }
+        case "invoice.paid": {
+          const invoice = event.data.object as any;
+          const subscriptionId = invoice.subscription as string;
+          
+          if (subscriptionId) {
+            const subscription: any = await stripe.subscriptions.retrieve(subscriptionId);
+            const companyId = subscription?.metadata?.companyId;
+            const planType = subscription?.metadata?.planType;
+
+            if (companyId && planType) {
+              const isAnn = planType === 'premium_annual' || planType === 'annual';
+              const expiryDate = subscription?.current_period_end 
+                ? new Date(subscription.current_period_end * 1000).toISOString()
+                : (isAnn ? new Date(Date.now() + 365 * 86400000).toISOString() : new Date(Date.now() + 30 * 86400000).toISOString());
+
+              const { error } = await supabase
+                .from("companies")
+                .update({ 
+                  plan: planType,
+                  stripe_customer_id: invoice.customer as string,
+                  stripe_subscription_id: subscriptionId,
+                  subscription_expires_at: expiryDate
+                })
+                .eq("id", companyId);
+              
+              if (error) console.error("Error updating company plan (invoice.paid):", error);
+            }
+          }
+          break;
+        }
+        case "customer.subscription.deleted": {
+          const subscription = event.data.object as Stripe.Subscription;
+          const { error } = await supabase
+            .from("companies")
+            .update({ plan: "FREE", stripe_subscription_id: null })
+            .eq("stripe_subscription_id", subscription.id);
+          
+          if (error) console.error("Error reverting company to free plan:", error);
+          break;
+        }
+      }
+
+      res.json({ received: true });
+    }
+  );
+
+  // Parse JSON bodies for other routes
+  app.use(express.json());
+
+  // Error handler for malformed JSON
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      console.error("Malformed JSON:", err.message);
+      return res.status(400).json({ error: "Malformed JSON body" });
+    }
+    next();
+  });
+
+  // In-memory + persistent + cloud-synced real-time user online presence tracker
+  const presenceCacheFilePath = path.join(process.cwd(), "presence_cache.json");
+  const userOnlineMap: Record<string, string> = Object.create(null);
+
+  const sanitizePresenceKey = (val: unknown): string => {
+    if (typeof val !== "string" && typeof val !== "number") return "";
+    const trimmed = String(val).trim();
+    if (!trimmed || trimmed.length > 128) return "";
+    if (trimmed === "__proto__" || trimmed === "constructor" || trimmed === "prototype") return "";
+    return trimmed;
+  };
+
+  try {
+    if (fs.existsSync(presenceCacheFilePath)) {
+      const parsed = JSON.parse(fs.readFileSync(presenceCacheFilePath, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          const safeKey = sanitizePresenceKey(k);
+          if (safeKey && typeof v === "string" && !isNaN(new Date(v).getTime())) {
+            userOnlineMap[safeKey] = v;
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.warn("[Presence] Could not read presence_cache.json:", e);
+  }
+
+  let presenceSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  const schedulePresenceSave = () => {
+    if (presenceSaveTimer) return;
+    presenceSaveTimer = setTimeout(() => {
+      presenceSaveTimer = null;
+      try {
+        const snapshot: Record<string, string> = {};
+        for (const key of Object.keys(userOnlineMap)) {
+          snapshot[key] = userOnlineMap[key];
+        }
+        fs.writeFileSync(presenceCacheFilePath, JSON.stringify(snapshot), "utf8");
+      } catch (e) {
+        console.warn("[Presence] Could not write presence_cache.json:", e);
+      }
+    }, 1500);
+  };
+
+  const lastSupabasePresenceWrite: Record<string, number> = Object.create(null);
+  let lastSupabasePresenceRead = 0;
+
+  const mergeCloudPresenceRows = async () => {
+    const now = Date.now();
+    if (now - lastSupabasePresenceRead < 4000) return;
+    lastSupabasePresenceRead = now;
+    try {
+      const { data, error } = await supabase
+        .from("app_settings")
+        .select("id, config_data, updated_at")
+        .like("id", "presence_%");
+      if (error || !Array.isArray(data)) return;
+      for (const row of data) {
+        let parsed: any = null;
+        try {
+          parsed = typeof row.config_data === "string" ? JSON.parse(row.config_data) : row.config_data;
+        } catch {}
+        const lastSeenAt = parsed?.lastSeenAt || row.updated_at;
+        if (!lastSeenAt || isNaN(new Date(lastSeenAt).getTime())) continue;
+        const tsMs = new Date(lastSeenAt).getTime();
+        const cId = sanitizePresenceKey(parsed?.companyId || String(row.id || "").replace(/^presence_/, ""));
+        const em = sanitizePresenceKey(parsed?.email).toLowerCase();
+        const keys = [cId, cId.toLowerCase(), cId.toUpperCase(), em].filter(Boolean);
+        for (const k of keys) {
+          const existingMs = userOnlineMap[k] ? new Date(userOnlineMap[k]).getTime() : 0;
+          if (tsMs > existingMs) {
+            userOnlineMap[k] = new Date(tsMs).toISOString();
+          }
+        }
+      }
+    } catch {}
+  };
+
+  app.post("/api/user/ping", (req, res) => {
+    const cId = sanitizePresenceKey(req.body?.companyId || req.body?.company_id || req.body?.companyid || req.body?.id);
+    const em = sanitizePresenceKey(req.body?.email).toLowerCase();
+    const nowIso = new Date().toISOString();
+
+    if (cId) {
+      userOnlineMap[cId] = nowIso;
+      userOnlineMap[cId.toLowerCase()] = nowIso;
+      userOnlineMap[cId.toUpperCase()] = nowIso;
+    }
+    if (em) {
+      userOnlineMap[em] = nowIso;
+    }
+
+    if (cId || em) {
+      schedulePresenceSave();
+      const cloudKey = (cId || em).replace(/[^a-zA-Z0-9_@.-]/g, "_");
+      const nowMs = Date.now();
+      if (!lastSupabasePresenceWrite[cloudKey] || nowMs - lastSupabasePresenceWrite[cloudKey] >= 15000) {
+        lastSupabasePresenceWrite[cloudKey] = nowMs;
+        try {
+          supabase
+            .from("app_settings")
+            .upsert({
+              id: `presence_${cloudKey}`,
+              config_data: JSON.stringify({
+                companyId: cId || undefined,
+                email: em || undefined,
+                lastSeenAt: nowIso
+              }),
+              updated_at: nowIso
+            })
+            .then(() => {}, () => {});
+        } catch {}
+      }
+
+      return res.json({ success: true, companyId: cId || undefined, email: em || undefined, lastSeenAt: nowIso });
+    }
+    return res.status(400).json({ error: "companyId or email missing" });
+  });
+
+  app.get("/api/user/last-seen", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    await mergeCloudPresenceRows();
+    const snapshot: Record<string, string> = {};
+    for (const key of Object.keys(userOnlineMap)) {
+      snapshot[key] = userOnlineMap[key];
+    }
+    return res.json({ success: true, lastSeenMap: snapshot });
+  });
+
+  // Verificação automática no servidor de planos/testes expirados -> reverte para Grátis
+  const runExpiredSubscriptionsSweep = async () => {
+    try {
+      const { data, error } = await supabase
+        .from("companies")
+        .select("id, plan, subscriptionExpiresAt")
+        .neq("plan", "free")
+        .not("subscriptionExpiresAt", "is", null);
+      if (error || !Array.isArray(data)) return;
+      const nowMs = Date.now();
+      for (const row of data) {
+        if (!row?.id || !row?.subscriptionExpiresAt) continue;
+        const expMs = new Date(row.subscriptionExpiresAt).getTime();
+        if (!isNaN(expMs) && expMs <= nowMs) {
+          await supabase
+            .from("companies")
+            .update({
+              plan: "free",
+              subscriptionExpiresAt: null,
+              canEditSensitiveData: false,
+              unlockRequested: false
+            })
+            .eq("id", row.id);
+        }
+      }
+    } catch {}
+  };
+  setTimeout(() => { void runExpiredSubscriptionsSweep(); }, 5000);
+  setInterval(() => { void runExpiredSubscriptionsSweep(); }, 30000);
+
+  // =========================================================================
+  // SISTEMA HÍBRIDO DE CONTINGÊNCIA (Fallback quando Supabase excede cota)
+  // =========================================================================
+  const hybridCompaniesFilePath = path.join(process.cwd(), "companies_hybrid.json");
+
+  const getHybridCompanies = (): any[] => {
+    try {
+      if (fs.existsSync(hybridCompaniesFilePath)) {
+        const raw = fs.readFileSync(hybridCompaniesFilePath, "utf8");
+        return JSON.parse(raw) || [];
+      }
+    } catch (e) {
+      console.warn("[Hybrid Engine] Error reading companies_hybrid.json:", e);
+    }
+    return [];
+  };
+
+  const saveHybridCompanies = (companies: any[]) => {
+    try {
+      fs.writeFileSync(hybridCompaniesFilePath, JSON.stringify(companies, null, 2), "utf8");
+    } catch (e) {
+      console.error("[Hybrid Engine] Error writing companies_hybrid.json:", e);
+    }
+  };
+
+  // Sincronizar empresa para armazenamento de contingência local do servidor
+  app.post("/api/hybrid/sync-company", (req, res) => {
+    try {
+      const company = req.body?.company;
+      if (!company || !company.id) {
+        return res.status(400).json({ error: "Invalid company payload" });
+      }
+
+      const companies = getHybridCompanies();
+      const normEmail = company.email ? String(company.email).toLowerCase().trim() : "";
+      const idx = companies.findIndex(c => 
+        String(c.id) === String(company.id) || 
+        (normEmail && c.email && String(c.email).toLowerCase().trim() === normEmail)
+      );
+
+      if (idx > -1) {
+        companies[idx] = { ...companies[idx], ...company, updatedAt: new Date().toISOString() };
+      } else {
+        companies.push({ ...company, updatedAt: new Date().toISOString() });
+      }
+
+      saveHybridCompanies(companies);
+      return res.json({ success: true, count: companies.length });
+    } catch (err: any) {
+      console.error("[Hybrid Engine] Error in sync-company:", err);
+      return res.status(500).json({ error: err.message || "Internal server error" });
+    }
+  });
+
+  // Autenticação de contingência contra o servidor (caso o Supabase esteja sem cota)
+  app.post("/api/hybrid/auth-check", (req, res) => {
+    try {
+      const email = req.body?.email ? String(req.body.email).toLowerCase().trim() : "";
+      const password = req.body?.password ? String(req.body.password).trim() : "";
+
+      if (!email || !password) {
+        return res.status(400).json({ success: false, error: "Email and password required" });
+      }
+
+      const companies = getHybridCompanies();
+      const found = companies.find(c => String(c.email).toLowerCase().trim() === email);
+
+      if (found) {
+        // Verificar se a senha confere ou se estava sem senha registrada
+        const passMatches = !found.password || found.password === password;
+        if (passMatches) {
+          return res.json({ 
+            success: true, 
+            company: found, 
+            source: "hybrid_server" 
+          });
+        }
+      }
+
+      return res.json({ success: false, error: "User not found or password incorrect" });
+    } catch (err: any) {
+      console.error("[Hybrid Engine] Error in auth-check:", err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // Lista de empresas do servidor híbrido (para sincronização)
+  app.get("/api/hybrid/companies", (req, res) => {
+    try {
+      const companies = getHybridCompanies();
+      return res.json({ success: true, companies, count: companies.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Status de saúde do modo híbrido
+  app.get("/api/hybrid/status", async (req, res) => {
+    let supabaseStatus = "operational";
+    let supabaseError: any = null;
+
+    try {
+      const { error } = await supabase.from("companies").select("id").limit(1);
+      if (error) {
+        supabaseError = error;
+        const msg = String(error.message || "").toLowerCase();
+        if (error.code === "429" || msg.includes("quota") || msg.includes("limit") || msg.includes("paused") || msg.includes("payment")) {
+          supabaseStatus = "quota_exceeded";
+        } else {
+          supabaseStatus = "degraded";
+        }
+      }
+    } catch (e: any) {
+      supabaseStatus = "offline";
+      supabaseError = e.message;
+    }
+
+    const hybridCount = getHybridCompanies().length;
+
+    return res.json({
+      success: true,
+      supabaseStatus,
+      supabaseError,
+      hybridCompaniesSaved: hybridCount,
+      hybridStorageActive: true
+    });
+  });
+
+  // API routes
+  app.get("/api/health", (req, res) => {
+    res.json({ 
+      status: "ok", 
+      env: {
+        hasStripeKey: !!process.env.STRIPE_SECRET_KEY,
+        hasMonthlyPrice: !!process.env.STRIPE_MONTHLY_PRICE_ID,
+        hasAnnualPrice: !!process.env.STRIPE_ANNUAL_PRICE_ID,
+        hasSupabaseUrl: !!process.env.SUPABASE_URL,
+        hasSupabaseKey: !!process.env.SUPABASE_SERVICE_ROLE_KEY,
+        hasGeminiKey: !!process.env.GEMINI_API_KEY,
+        appUrl: process.env.APP_URL,
+        nodeEnv: process.env.NODE_ENV
+      }
+    });
+  });
+
+  // Configuração pública de URL para QR Codes, PWA e compartilhamento ao vivo
+  app.get("/api/public-config", (req, res) => {
+    const forwardedProto = (req.headers['x-forwarded-proto'] as string) || 'https';
+    const forwardedHost = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+    const reqOrigin = forwardedHost ? `${forwardedProto}://${forwardedHost}` : null;
+    const publicUrl = process.env.APP_URL || reqOrigin || "https://ais-dev-ahbfibyzzg5lvc7lb232ui-37225789255.europe-west1.run.app";
+
+    return res.json({
+      success: true,
+      publicUrl,
+      appUrl: process.env.APP_URL || null
+    });
+  });
+
+  // Tradutor de Voz & Texto Bidirecional (Modo Intérprete) com Gemini + Google Translate Fallback
+  app.post("/api/translate", async (req, res) => {
+    try {
+      const { text, sourceLang = "auto", targetLang = "en", context = "construction" } = req.body;
+      if (!text || typeof text !== "string" || !text.trim()) {
+        return res.status(400).json({ error: "O texto para tradução é obrigatório." });
+      }
+
+      const result = await translateText({
+        text,
+        sourceLang,
+        targetLang,
+        context
+      });
+
+      return res.json({
+        success: true,
+        translatedText: result.translatedText,
+        sourceLang: result.sourceLang,
+        targetLang: result.targetLang,
+        engine: result.engine
+      });
+    } catch (error: any) {
+      console.error("[API /api/translate Error]", error);
+      return res.status(500).json({ 
+        success: false, 
+        error: error.message || "Erro ao traduzir mensagem." 
+      });
+    }
+  });
+
+  // Streaming Text-to-Speech Endpoint de Alta Qualidade (Garante Áudio 100% Funcional em Qualquer Dispositivo/iOS/Android)
+  app.get("/api/tts", async (req, res) => {
+    try {
+      const text = (req.query.text as string || "").trim();
+      const rawLang = (req.query.lang as string || "pt").trim().toLowerCase();
+
+      if (!text) {
+        return res.status(400).send("Texto não fornecido.");
+      }
+
+      // Normalizar código de idioma para o motor de áudio
+      let tl = "pt";
+      if (rawLang.startsWith("pt")) tl = "pt";
+      else if (rawLang.startsWith("en")) tl = "en";
+      else if (rawLang.startsWith("fr")) tl = "fr";
+      else if (rawLang.startsWith("es")) tl = "es";
+      else if (rawLang.startsWith("de")) tl = "de";
+      else if (rawLang.startsWith("it")) tl = "it";
+      else if (rawLang.startsWith("ro")) tl = "ro";
+      else if (rawLang.startsWith("ru")) tl = "ru";
+      else if (rawLang.startsWith("uk")) tl = "uk";
+      else if (rawLang.startsWith("pl")) tl = "pl";
+      else if (rawLang.startsWith("ar")) tl = "ar";
+      else if (rawLang.startsWith("hi")) tl = "hi";
+      else if (rawLang.startsWith("bn")) tl = "bn";
+      else if (rawLang.startsWith("nl")) tl = "nl";
+      else if (rawLang.startsWith("zh")) tl = "zh-CN";
+      else tl = rawLang.split("-")[0];
+
+      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(text.slice(0, 300))}&tl=${encodeURIComponent(tl)}&client=tw-ob`;
+
+      const ttsResponse = await fetch(ttsUrl, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+          "Referer": "https://translate.google.com/"
+        }
+      });
+
+      if (!ttsResponse.ok) {
+        return res.status(ttsResponse.status).send("Erro ao obter áudio TTS");
+      }
+
+      const arrayBuffer = await ttsResponse.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+
+      res.set({
+        "Content-Type": "audio/mpeg",
+        "Content-Length": buffer.length.toString(),
+        "Cache-Control": "public, max-age=86400",
+        "Accept-Ranges": "bytes"
+      });
+
+      return res.send(buffer);
+    } catch (ttsErr: any) {
+      console.error("[TTS Endpoint Error]", ttsErr);
+      return res.status(500).send("Erro interno ao processar áudio.");
+    }
+  });
+
+  // Memória para Salas de Chat Ao Vivo (Live Room / Intérprete Conectado)
+  interface LiveChatRoom {
+    messages: any[];
+    clientLang?: string;
+    userLang?: string;
+    clientName?: string;
+    lastActive?: number;
+  }
+  const activeChatRooms: Record<string, LiveChatRoom> = {};
+
+  // Obter mensagens e estado da sala (incluindo idioma selecionado pelo cliente e persistência Supabase)
+  app.get("/api/chat-room/:roomId", async (req, res) => {
+    const { roomId } = req.params;
+    let room = activeChatRooms[roomId];
+    
+    // Se a sala não estiver em memória ou sem mensagens, buscar histórico no Supabase
+    if (!room || !room.messages || room.messages.length === 0) {
+      if (!activeChatRooms[roomId]) {
+        activeChatRooms[roomId] = { messages: [] };
+      }
+      room = activeChatRooms[roomId];
+
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        try {
+          const { data, error } = await supabase
+            .from("translation_messages")
+            .select("*")
+            .eq("room_id", roomId)
+            .order("created_at", { ascending: true })
+            .limit(100);
+
+          if (!error && data && data.length > 0) {
+            room.messages = data.map((d: any) => ({
+              id: d.id,
+              roomId: d.room_id || roomId,
+              sender: d.sender || 'user',
+              senderName: d.sender_name || (d.sender === 'user' ? 'Profissional' : 'Cliente'),
+              originalText: d.original_text || '',
+              translatedText: d.translated_text || d.original_text || '',
+              sourceLang: d.source_lang || 'pt',
+              targetLang: d.target_lang || 'en',
+              timestamp: d.created_at,
+              timeStr: new Date(d.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            }));
+          }
+        } catch (dbErr) {
+          console.warn("[Supabase Chat Room Fetch Warning]", dbErr);
+        }
+      }
+    }
+
+    return res.json({ 
+      success: true, 
+      roomId, 
+      messages: room.messages || [],
+      clientLang: room.clientLang || null,
+      userLang: room.userLang || null,
+      clientName: room.clientName || null,
+      lastActive: room.lastActive || null
+    });
+  });
+
+  // Notificar presença ou alteração de idioma na sala em tempo real
+  app.post("/api/chat-room/:roomId/presence", (req, res) => {
+    const { roomId } = req.params;
+    const { clientLang, userLang, clientName, sender } = req.body;
+
+    if (!activeChatRooms[roomId]) {
+      activeChatRooms[roomId] = { messages: [] };
+    }
+
+    if (clientLang) activeChatRooms[roomId].clientLang = clientLang;
+    if (userLang) activeChatRooms[roomId].userLang = userLang;
+    if (clientName) activeChatRooms[roomId].clientName = clientName;
+    activeChatRooms[roomId].lastActive = Date.now();
+
+    return res.json({
+      success: true,
+      roomId,
+      clientLang: activeChatRooms[roomId].clientLang,
+      userLang: activeChatRooms[roomId].userLang,
+      clientName: activeChatRooms[roomId].clientName
+    });
+  });
+
+  // Enviar mensagem para a sala com tradução automática e sincronização Supabase
+  app.post("/api/chat-room/:roomId/message", async (req, res) => {
+    try {
+      const { roomId } = req.params;
+      const { 
+        sender = 'user', // 'user' | 'client'
+        senderName = '', 
+        text = '', 
+        sourceLang = 'pt', 
+        targetLang = 'en',
+        clientLang = '',
+        userLang = '',
+        companyId = '',
+        audioData = null
+      } = req.body;
+
+      if (!text || !text.trim()) {
+        return res.status(400).json({ error: "Texto da mensagem é obrigatório" });
+      }
+
+      if (!activeChatRooms[roomId]) {
+        activeChatRooms[roomId] = { messages: [] };
+      }
+
+      if (sender === 'client' && clientLang) {
+        activeChatRooms[roomId].clientLang = clientLang;
+      }
+      if (sender === 'user' && userLang) {
+        activeChatRooms[roomId].userLang = userLang;
+      }
+      if (senderName && sender === 'client') {
+        activeChatRooms[roomId].clientName = senderName;
+      }
+      activeChatRooms[roomId].lastActive = Date.now();
+
+      // Determinar idiomas de origem e destino bidirecionais
+      let effectiveSource = sourceLang;
+      let effectiveTarget = targetLang;
+
+      if (sender === 'client') {
+        // Mensagem enviada pelo cliente: origem é idioma do cliente, destino é o idioma do profissional
+        effectiveSource = sourceLang || clientLang || activeChatRooms[roomId].clientLang || 'en';
+        effectiveTarget = userLang || activeChatRooms[roomId].userLang || targetLang || 'pt-PT';
+      } else {
+        // Mensagem enviada pelo profissional: origem é idioma do profissional, destino é o idioma do cliente
+        effectiveSource = sourceLang || userLang || activeChatRooms[roomId].userLang || 'pt-PT';
+        effectiveTarget = clientLang || activeChatRooms[roomId].clientLang || targetLang || 'en-US';
+      }
+
+      // Traduzir texto se os idiomas forem diferentes ou dialetos distintos
+      let translatedText = text.trim();
+      const cleanSrc = effectiveSource.trim().toLowerCase();
+      const cleanTgt = effectiveTarget.trim().toLowerCase();
+      const sl = cleanSrc.split('-')[0];
+      const tl = cleanTgt.split('-')[0];
+
+      if (cleanSrc !== cleanTgt && !(sl === tl && cleanSrc === cleanTgt)) {
+        try {
+          const transResult = await translateText({
+            text: text.trim(),
+            sourceLang: effectiveSource,
+            targetLang: effectiveTarget,
+            context: 'construction'
+          });
+          if (transResult && transResult.translatedText) {
+            translatedText = transResult.translatedText;
+          }
+        } catch (e) {
+          console.warn("[Chat Room Auto-Translate Warning]", e);
+        }
+      }
+
+      const msgObj = {
+        id: 'msg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+        roomId,
+        sender,
+        senderName: senderName || (sender === 'user' ? 'Profissional' : 'Cliente'),
+        originalText: text.trim(),
+        translatedText,
+        sourceLang: effectiveSource,
+        targetLang: effectiveTarget,
+        timestamp: new Date().toISOString(),
+        timeStr: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+
+      activeChatRooms[roomId].messages.push(msgObj);
+      if (activeChatRooms[roomId].messages.length > 150) {
+        activeChatRooms[roomId].messages = activeChatRooms[roomId].messages.slice(-150);
+      }
+
+      // Sincronizar no Supabase em background
+      saveTranslationMessageToSupabase({
+        id: msgObj.id,
+        roomId,
+        sender: msgObj.sender,
+        senderName: msgObj.senderName,
+        originalText: msgObj.originalText,
+        translatedText: msgObj.translatedText,
+        sourceLang: msgObj.sourceLang,
+        targetLang: msgObj.targetLang,
+        companyId: companyId || undefined,
+        timestamp: msgObj.timestamp
+      }).catch((err) => console.warn("[Supabase Background Save Warning]", err));
+
+      // Se foi enviado pelo cliente, notificar o profissional por push se companyId foi fornecido
+      if (sender === 'client' && companyId) {
+        sendPushBroadcast(
+          `💬 Nova mensagem do Cliente na Sala!`,
+          `"${text.trim()}" (Traduzido: "${translatedText}")`,
+          companyId,
+          { url: `/?room=${roomId}` }
+        ).catch(() => {});
+      }
+
+      return res.json({ success: true, message: msgObj });
+    } catch (err: any) {
+      console.error("[Chat Room Message Error]", err);
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Limpar mensagens de uma sala (em memória e no Supabase)
+  app.post("/api/chat-room/:roomId/clear", async (req, res) => {
+    const { roomId } = req.params;
+    if (activeChatRooms[roomId]) {
+      activeChatRooms[roomId].messages = [];
+    } else {
+      activeChatRooms[roomId] = { messages: [] };
+    }
+
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        supabase.from("translation_messages").delete().eq("room_id", roomId).then(() => {}, () => {});
+      } catch (e) {}
+    }
+
+    return res.json({ success: true, message: "Histórico da sala limpo com sucesso." });
+  });
+
+  // ==========================================
+  // API INTRO BANNERS (Banners de Apresentação em Tela Cheia)
+  // Gerenciado com Supabase Service Role Key para garantir exclusão definitiva sem bloqueio RLS
+  // ==========================================
+  app.get("/api/intro-banners", async (req, res) => {
+    try {
+      if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        return res.json({ success: true, data: [] });
+      }
+      const { data, error } = await supabase.from("intro_banners").select("*");
+      if (error) {
+        console.warn("[API intro-banners] Aviso ao listar banners:", error);
+        return res.status(200).json({ success: false, error: error.message, data: [] });
+      }
+      return res.json({ success: true, data: data || [] });
+    } catch (err: any) {
+      console.warn("[API intro-banners] Erro inesperado:", err);
+      return res.status(200).json({ success: false, error: err.message, data: [] });
+    }
+  });
+
+  app.delete("/api/intro-banners/:id", async (req, res) => {
+    try {
+      const bannerId = req.params.id;
+      if (!bannerId) {
+        return res.status(400).json({ success: false, error: "ID do banner é obrigatório." });
+      }
+
+      console.log(`[API intro-banners] Excluindo banner ${bannerId} permanentemente da tabela intro_banners no Supabase...`);
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        const { error } = await supabase.from("intro_banners").delete().eq("id", bannerId);
+        if (error) {
+          console.error("[API intro-banners] Erro ao excluir no Supabase:", error);
+          return res.status(500).json({ success: false, error: error.message });
+        }
+      }
+
+      return res.json({ success: true, message: `Banner ${bannerId} excluído com sucesso.` });
+    } catch (err: any) {
+      console.error("[API intro-banners] Exceção ao excluir banner:", err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 1. Obter chave pública VAPID do Átrios para subscrever no browser
+  app.get("/api/push/public-key", (req, res) => {
+    res.json({ publicKey: vapidKeys.publicKey });
+  });
+
+  // 1.1 Estatísticas de Subscrições Ativas (para painel Master)
+  app.get("/api/push/subscriptions", async (req, res) => {
+    try {
+      const force = req.query.refresh === '1' || req.query.refresh === 'true';
+      const dbSubs = await fetchSubscriptionsFromSupabase(force);
+      
+      const subFile = path.join(process.cwd(), "push_subscriptions.json");
+      let webSubscriptions: any[] = [];
+      if (fs.existsSync(subFile)) {
+        try {
+          webSubscriptions = JSON.parse(fs.readFileSync(subFile, "utf8"));
+        } catch (e) {}
+      }
+
+      const fcmSubFile = path.join(process.cwd(), "fcm_subscriptions.json");
+      let fcmSubscriptions: any[] = [];
+      if (fs.existsSync(fcmSubFile)) {
+        try {
+          fcmSubscriptions = JSON.parse(fs.readFileSync(fcmSubFile, "utf8"));
+        } catch (e) {}
+      }
+
+      const webMap = new Map<string, any>();
+      [...webSubscriptions, ...dbSubs.web].forEach(s => {
+        const ep = s?.subscription?.endpoint;
+        if (!ep) return;
+        const prev = webMap.get(ep);
+        webMap.set(ep, prev ? mergeSubRecord(s, prev) : s);
+      });
+
+      const uniqueWeb = Array.from(webMap.values()).map(s => ({
+        companyId: s.companyId,
+        plan: s.plan,
+        role: s.role || (s.companyId === 'master' ? 'master' : 'user'),
+        email: s.email,
+        phone: s.phone,
+        name: s.name,
+        locale: s.locale || 'pt-PT',
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt
+      }));
+
+      const fcmMap = new Map<string, any>();
+      [...fcmSubscriptions, ...dbSubs.fcm].forEach(s => {
+        if (!s?.token) return;
+        const prev = fcmMap.get(s.token);
+        fcmMap.set(s.token, prev ? mergeSubRecord(s, prev) : s);
+      });
+
+      const uniqueFcm = Array.from(fcmMap.values()).map(s => ({
+        companyId: s.companyId,
+        plan: s.plan,
+        role: s.role || (s.companyId === 'master' ? 'master' : 'user'),
+        email: s.email,
+        phone: s.phone,
+        name: s.name,
+        locale: s.locale || 'pt-PT',
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt
+      }));
+
+      const masterCount = uniqueWeb.filter(s => s.role === 'master' || s.companyId === 'master' || s.plan === 'master').length;
+      const clientCount = uniqueWeb.filter(s => s.role === 'client' || (s.phone && s.role !== 'master' && !String(s.companyId || '').startsWith('comp_'))).length;
+      const userCount = uniqueWeb.filter(s => s.role !== 'master' && s.companyId !== 'master' && s.plan !== 'master' && s.role !== 'client').length;
+
+      res.json({
+        success: true,
+        totals: {
+          web: uniqueWeb.length,
+          fcm: uniqueFcm.length,
+          master: masterCount,
+          users: userCount,
+          clients: clientCount
+        },
+        dbDiagnostic: lastPushDbStatus,
+        subscribers: uniqueWeb.slice(-50)
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 2. Subscrever um dispositivo de utilizador no browser (Web Push VAPID)
+  app.post("/api/push/subscribe", async (req, res) => {
+    const { subscription, companyId, plan, email, role, phone, name, companyName, locale } = req.body;
+    if (!subscription || !subscription.endpoint) {
+      return res.status(400).json({ error: "Missing subscription object or endpoint URL" });
+    }
+
+    const subFile = path.join(process.cwd(), "push_subscriptions.json");
+    let subscriptions: any[] = [];
+    if (fs.existsSync(subFile)) {
+      try {
+        subscriptions = JSON.parse(fs.readFileSync(subFile, "utf8"));
+      } catch (e) {
+        console.error("Error reading subscriptions file", e);
+      }
+    }
+
+    // Garantir lookup tanto no disco local quanto no cache/Supabase (vital após reinícios no Render)
+    let knownSubs = getSubscriptionsImmediate().web;
+    if (knownSubs.length === 0) {
+      knownSubs = (await fetchSubscriptionsFromSupabase()).web;
+    }
+
+    const existingIndex = subscriptions.findIndex(sub => sub?.subscription?.endpoint === subscription.endpoint);
+    const oldSubDisk = existingIndex > -1 ? subscriptions[existingIndex] : null;
+    const oldSubCloud = knownSubs.find(sub => sub?.subscription?.endpoint === subscription.endpoint) || null;
+    const oldSub = (oldSubDisk || oldSubCloud) ? mergeSubRecord(oldSubDisk, oldSubCloud) : null;
+
+    // Preservar dados de utilizador registado apenas quando estiver na landing ('guest') ou for a mesma empresa/conta
+    const isGuestIncoming = !companyId || companyId === 'guest';
+    const oldCompId = oldSub?.companyId ? String(oldSub.companyId) : '';
+    const sameIdentity = !oldCompId || oldCompId === 'guest' || oldCompId.toLowerCase() === String(companyId || '').toLowerCase();
+    const preserveOld = isGuestIncoming || sameIdentity;
+
+    const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
+    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' ? oldCompId : (companyId || "guest"));
+    const finalPlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
+    const finalPhone = phone || (preserveOld ? oldSub?.phone : "") || "";
+    const finalRole = (role && role !== 'guest') ? role : (preserveOld && oldSub?.role && oldSub.role !== 'guest' ? oldSub.role : (finalCompanyId === 'master' || finalPlan === 'master' ? 'master' : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : (role || 'user'))));
+    const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
+    const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (oldSub?.locale || "pt-PT");
+    const createdAt = oldSub?.createdAt || new Date().toISOString();
+    const updatedAt = new Date().toISOString();
+
+    const { _atriosMeta: _discardedMeta, ...cleanSubscription } = subscription;
+    const newRecord = {
+      subscription: cleanSubscription,
+      companyId: finalCompanyId,
+      plan: finalPlan,
+      email: finalEmail,
+      role: finalRole,
+      phone: finalPhone,
+      name: finalName,
+      locale: finalLocale,
+      updatedAt,
+      createdAt
+    };
+
+    const isNewSub = (!oldSub);
+
+    if (existingIndex > -1) {
+      subscriptions[existingIndex] = newRecord;
+    } else {
+      subscriptions.push(newRecord);
+    }
+
+    try {
+      fs.writeFileSync(subFile, JSON.stringify(subscriptions, null, 2), "utf8");
+      updateSubCacheImmediate(newRecord, undefined);
+      console.log(`[PWA Push] Registered/Updated subscription for: ${finalCompanyId} | Role: ${finalRole} | Locale: ${finalLocale} | Email: ${finalEmail || 'none'} | Plan: ${finalPlan}`);
+    } catch (dbErr: any) {
+      console.error("Failed to write subscriptions to disk", dbErr);
+      return res.status(500).json({ error: "Failed to persist subscription" });
+    }
+
+    // Sincronizar em segundo plano com o Supabase sem invalidar o cache atualizado acima
+    saveSubscriptionToSupabase(
+      {
+        subscription: cleanSubscription,
+        companyId: finalCompanyId,
+        plan: finalPlan,
+        email: finalEmail,
+        role: finalRole,
+        phone: finalPhone,
+        name: finalName,
+        locale: finalLocale,
+        createdAt,
+        updatedAt
+      },
+      { skipCacheInvalidate: true }
+    ).catch(err => console.error("[Supabase Push Sync Error] Web push sync:", err));
+
+    // Enviar notificação push de boas-vindas / incentivo à instalação APENAS na PRIMEIRA subscrição
+    if (isNewSub && cleanSubscription && cleanSubscription.endpoint) {
+      (async () => {
+        const ptTitle = "Átrios Notificações Ativadas! 🔔✨";
+        const ptBody = "Pronto! Você receberá alertas em tempo real sobre orçamentos, mensagens e novidades.";
+        const locCode = normalizePushTargetLocale(finalLocale);
+        const localizedWelcome = await translatePushContent(ptTitle, ptBody, finalLocale, "pt");
+        const welcomeTranslations: Record<string, { title: string; body: string }> = {
+          pt: { title: ptTitle, body: ptBody },
+          [locCode]: localizedWelcome
+        };
+        const welcomePayload = JSON.stringify({
+          title: localizedWelcome.title,
+          body: localizedWelcome.body,
+          icon: "/pwa-192x192.png",
+          badge: "/pwa-192x192.png",
+          tag: "welcome-push-" + Date.now(),
+          renotify: true,
+          vibrate: [200, 100, 200],
+          data: {
+            targetLocale: locCode,
+            sourceLang: "pt",
+            translations: JSON.stringify(welcomeTranslations)
+          }
+        });
+        await webPush.sendNotification(cleanSubscription, welcomePayload, {
+          TTL: 86400,
+          urgency: 'high'
+        });
+      })().catch(err => {
+        console.error("[PWA Welcome Push Error] Web push send failed:", err.statusCode || '', err.message);
+      });
+    }
+
+    return res.json({ success: true, role: finalRole, companyId: finalCompanyId, locale: finalLocale });
+  });
+
+  // 2.1 Subscrever um dispositivo utilizando Firebase Cloud Messaging (FCM)
+  app.post("/api/push/fcm-subscribe", async (req, res) => {
+    const { token, companyId, plan, email, role, phone, name, companyName, locale } = req.body;
+    if (!token) {
+      return res.status(400).json({ error: "Missing FCM token" });
+    }
+
+    const fcmSubFile = path.join(process.cwd(), "fcm_subscriptions.json");
+    let subscriptions: any[] = [];
+    if (fs.existsSync(fcmSubFile)) {
+      try {
+        subscriptions = JSON.parse(fs.readFileSync(fcmSubFile, "utf8"));
+      } catch (e) {
+        console.error("Error reading FCM subscriptions file", e);
+      }
+    }
+
+    let knownFcm = getSubscriptionsImmediate().fcm;
+    if (knownFcm.length === 0) {
+      knownFcm = (await fetchSubscriptionsFromSupabase()).fcm;
+    }
+
+    const existingIndex = subscriptions.findIndex(sub => sub?.token === token);
+    const oldSubDisk = existingIndex > -1 ? subscriptions[existingIndex] : null;
+    const oldSubCloud = knownFcm.find(sub => sub?.token === token) || null;
+    const oldSub = (oldSubDisk || oldSubCloud) ? mergeSubRecord(oldSubDisk, oldSubCloud) : null;
+
+    // Preservar dados de utilizador registado apenas quando estiver na landing ('guest') ou for a mesma empresa/conta
+    const isGuestIncoming = !companyId || companyId === 'guest';
+    const oldCompId = oldSub?.companyId ? String(oldSub.companyId) : '';
+    const sameIdentity = !oldCompId || oldCompId === 'guest' || oldCompId.toLowerCase() === String(companyId || '').toLowerCase();
+    const preserveOld = isGuestIncoming || sameIdentity;
+
+    const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
+    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' ? oldCompId : (companyId || "guest"));
+    const finalPlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
+    const finalPhone = phone || (preserveOld ? oldSub?.phone : "") || "";
+    const finalRole = (role && role !== 'guest') ? role : (preserveOld && oldSub?.role && oldSub.role !== 'guest' ? oldSub.role : (finalCompanyId === 'master' || finalPlan === 'master' ? 'master' : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : (role || 'user'))));
+    const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
+    const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (oldSub?.locale || "pt-PT");
+    const createdAt = oldSub?.createdAt || new Date().toISOString();
+    const updatedAt = new Date().toISOString();
+
+    const newRecord = {
+      token,
+      companyId: finalCompanyId,
+      plan: finalPlan,
+      email: finalEmail,
+      role: finalRole,
+      phone: finalPhone,
+      name: finalName,
+      locale: finalLocale,
+      updatedAt,
+      createdAt
+    };
+
+    if (existingIndex > -1) {
+      subscriptions[existingIndex] = newRecord;
+    } else {
+      subscriptions.push(newRecord);
+    }
+
+    try {
+      fs.writeFileSync(fcmSubFile, JSON.stringify(subscriptions, null, 2), "utf8");
+      updateSubCacheImmediate(undefined, newRecord);
+      console.log(`[FCM Push] Registered/Updated token for: ${finalCompanyId} | Role: ${finalRole} | Locale: ${finalLocale} | Email: ${finalEmail || 'none'} | Plan: ${finalPlan}`);
+    } catch (dbErr: any) {
+      console.error("Failed to write FCM subscriptions to disk", dbErr);
+      return res.status(500).json({ error: "Failed to persist FCM subscription" });
+    }
+
+    // Sincronizar em segundo plano com o Supabase sem invalidar o cache atualizado acima
+    saveSubscriptionToSupabase(
+      {
+        token,
+        companyId: finalCompanyId,
+        plan: finalPlan,
+        email: finalEmail,
+        role: finalRole,
+        phone: finalPhone,
+        name: finalName,
+        locale: finalLocale,
+        createdAt,
+        updatedAt
+      },
+      { skipCacheInvalidate: true }
+    ).catch(err => console.error("[Supabase Push Sync Error] FCM sync:", err));
+
+    return res.json({ success: true, role: finalRole, locale: finalLocale });
+  });
+
+  // 2.2 Atualizar imediatamente o idioma (locale) nas subscrições push do dispositivo/utilizador
+  app.post("/api/push/update-locale", async (req, res) => {
+    const { locale, endpoint, token, companyId, email, phone } = req.body || {};
+    if (!locale || typeof locale !== 'string' || !locale.trim()) {
+      return res.status(400).json({ error: "Missing locale" });
+    }
+
+    const cleanLocale = locale.trim();
+    const nowIso = new Date().toISOString();
+    const cleanCompanyId = String(companyId || '').trim();
+    const cleanCompanyLower = cleanCompanyId.toLowerCase();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanPhone = String(phone || '').replace(/\D/g, '');
+
+    // Sempre consultar o Supabase ao trocar idioma para garantir que tokens/endpoints em nuvem também sejam atualizados
+    const currentSubs = await fetchSubscriptionsFromSupabase(true);
+
+    const matchesSub = (sub: any, kind: 'web' | 'fcm') => {
+      if (!sub) return false;
+      if (kind === 'web' && endpoint && sub.subscription?.endpoint === endpoint) return true;
+      if (kind === 'fcm' && token && sub.token === token) return true;
+      if (
+        cleanCompanyLower &&
+        cleanCompanyLower !== 'guest' &&
+        String(sub.companyId || sub.company_id || '').trim().toLowerCase() === cleanCompanyLower
+      ) {
+        return true;
+      }
+      if (cleanEmail && String(sub.email || '').trim().toLowerCase() === cleanEmail) return true;
+      if (cleanPhone.length >= 6) {
+        const subPhone = String(sub.phone || '').replace(/\D/g, '');
+        if (subPhone.length >= 6 && (subPhone === cleanPhone || subPhone.endsWith(cleanPhone) || cleanPhone.endsWith(subPhone))) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    let updatedWeb = 0;
+    let updatedFcm = 0;
+    const toSync: any[] = [];
+
+    const subFile = path.join(process.cwd(), "push_subscriptions.json");
+    const webList = [...currentSubs.web];
+    webList.forEach((sub, idx) => {
+      if (matchesSub(sub, 'web')) {
+        const updated = { ...sub, locale: cleanLocale, updatedAt: nowIso };
+        webList[idx] = updated;
+        toSync.push(updated);
+        updatedWeb++;
+      }
+    });
+
+    if (updatedWeb > 0) {
+      try {
+        fs.writeFileSync(subFile, JSON.stringify(webList, null, 2), "utf8");
+      } catch {}
+    }
+
+    const fcmSubFile = path.join(process.cwd(), "fcm_subscriptions.json");
+    const fcmList = [...currentSubs.fcm];
+    fcmList.forEach((sub, idx) => {
+      if (matchesSub(sub, 'fcm')) {
+        const updated = { ...sub, locale: cleanLocale, updatedAt: nowIso };
+        fcmList[idx] = updated;
+        toSync.push(updated);
+        updatedFcm++;
+      }
+    });
+
+    if (updatedFcm > 0) {
+      try {
+        fs.writeFileSync(fcmSubFile, JSON.stringify(fcmList, null, 2), "utf8");
+      } catch {}
+    }
+
+    // Atualizar cache em memória imediatamente com as listas já atualizadas
+    cachedPushSubs = { web: webList, fcm: fcmList };
+    lastSubCacheTime = Date.now();
+
+    // Atualizar também companies.lastLocale no Supabase caso seja uma conta autenticada
+    const dbSyncTasks: Promise<any>[] = toSync.map((rec) =>
+      saveSubscriptionToSupabase(
+        {
+          subscription: rec.subscription,
+          token: rec.token,
+          companyId: rec.companyId || 'guest',
+          plan: rec.plan || 'free',
+          email: rec.email,
+          role: rec.role,
+          phone: rec.phone,
+          name: rec.name,
+          locale: cleanLocale,
+          createdAt: rec.createdAt,
+          updatedAt: nowIso
+        },
+        { skipCacheInvalidate: true }
+      ).catch(() => {})
+    );
+
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      if (cleanCompanyId && cleanCompanyLower !== 'guest' && cleanCompanyLower !== 'master') {
+        dbSyncTasks.push(
+          Promise.resolve(supabase.from("companies").update({ lastLocale: cleanLocale }).eq("id", cleanCompanyId)).catch(() => {})
+        );
+      }
+      if (cleanEmail) {
+        dbSyncTasks.push(
+          Promise.resolve(supabase.from("companies").update({ lastLocale: cleanLocale }).eq("email", cleanEmail)).catch(() => {})
+        );
+      }
+    }
+
+    if (dbSyncTasks.length > 0) {
+      await Promise.race([
+        Promise.all(dbSyncTasks),
+        new Promise((resolve) => setTimeout(resolve, 2500))
+      ]);
+    }
+
+    return res.json({ success: true, locale: cleanLocale, updatedWeb, updatedFcm });
+  });
+
+  app.get("/api/push/target-locale", async (req, res) => {
+    try {
+      const companyId = String(req.query.companyId || '').trim().toLowerCase();
+      const email = String(req.query.email || '').trim().toLowerCase();
+      const phone = String(req.query.phone || '').replace(/\D/g, '');
+      if (!companyId && !email && phone.length < 6) {
+        return res.json({ success: true, locale: null });
+      }
+
+      let currentSubs = getSubscriptionsImmediate();
+      try {
+        currentSubs = await Promise.race([
+          fetchSubscriptionsFromSupabase(true),
+          new Promise<{ web: any[]; fcm: any[] }>((resolve) =>
+            setTimeout(() => resolve(currentSubs), 1800)
+          )
+        ]);
+      } catch {}
+
+      const matchesUser = (sub: any) => {
+        if (!sub || !sub.locale) return false;
+        const cId = String(sub.companyId || sub.company_id || '').trim().toLowerCase();
+        const em = String(sub.email || '').trim().toLowerCase();
+        const ph = String(sub.phone || '').replace(/\D/g, '');
+        const matchesPhone = phone.length >= 6 && ph.length >= 6 && (ph === phone || ph.endsWith(phone) || phone.endsWith(ph));
+        return Boolean((companyId && cId === companyId) || (email && em === email) || matchesPhone);
+      };
+
+      const matchingSubs = [...currentSubs.web, ...currentSubs.fcm].filter(matchesUser);
+      matchingSubs.sort((a, b) => {
+        const ta = new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
+        const tb = new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
+        return tb - ta;
+      });
+
+      if (matchingSubs.length > 0 && matchingSubs[0].locale) {
+        return res.json({ success: true, locale: String(matchingSubs[0].locale).trim() });
+      }
+
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY && companyId) {
+        const { data } = await supabase.from("companies").select("lastLocale").eq("id", String(req.query.companyId)).maybeSingle();
+        if (data?.lastLocale) {
+          return res.json({ success: true, locale: String(data.lastLocale).trim() });
+        }
+      }
+
+      return res.json({ success: true, locale: null });
+    } catch {
+      return res.json({ success: true, locale: null });
+    }
+  });
+
+  const recentServerBroadcasts = new Map<string, number>();
+
+  // Helper to trigger push broadcast (Realtime Broadcast + Web Push + FCM)
+  const sendPushBroadcast = async (title: string, body: string, targetAudience: string, extraData?: any) => {
+    const dedupKey = `${(title || '').trim().toLowerCase()}::${(body || '').trim().toLowerCase()}::${String(targetAudience || 'all').toLowerCase()}`;
+    const now = Date.now();
+    const lastSent = recentServerBroadcasts.get(dedupKey) || 0;
+    if (now - lastSent < 1500) {
+      console.log(`[PWA Push Dedup] Ignorando envio duplicado no servidor dentro de 1.5s: "${title}"`);
+      return { successCount: 0, failureCount: 0, totalCount: 0, webCount: 0, fcmCount: 0 };
+    }
+    recentServerBroadcasts.set(dedupKey, now);
+    if (recentServerBroadcasts.size > 100) {
+      for (const [k, ts] of recentServerBroadcasts.entries()) {
+        if (now - ts >= 1500) recentServerBroadcasts.delete(k);
+      }
+    }
+
+    const dispatchTag =
+      (extraData?.tag && String(extraData.tag).trim()) ||
+      `atrios-push-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const sourceLang = extraData?.sourceLang ? String(extraData.sourceLang) : 'pt';
+    const skipTranslation = Boolean(extraData?.skipTranslation);
+    const {
+      sourceLang: _ignoredSourceLang,
+      skipTranslation: _ignoredSkipTranslation,
+      translations: _ignoredTranslations,
+      ...restExtraData
+    } = extraData || {};
+    const normalizedExtraData = { ...restExtraData, tag: dispatchTag, targetAudience: targetAudience || 'all' };
+
+    let successCount = 0;
+    let failureCount = 0;
+
+    // 1. Obter subscrições garantindo sincronização fresca com o Supabase entre instâncias (Studio e navegador/Render)
+    let currentSubs = getSubscriptionsImmediate();
+    try {
+      currentSubs = await Promise.race([
+        fetchSubscriptionsFromSupabase(true),
+        new Promise<{ web: any[]; fcm: any[] }>((resolve) =>
+          setTimeout(() => resolve(currentSubs), 1800)
+        )
+      ]);
+    } catch {}
+
+    // --- PARTE A: Web Push padrão (VAPID) ---
+    const dedupeWebSubs = (list: any[]) => {
+      const unique: any[] = [];
+      const seen = new Set<string>();
+      list.forEach(sub => {
+        if (sub && sub.subscription && sub.subscription.endpoint && !seen.has(sub.subscription.endpoint)) {
+          seen.add(sub.subscription.endpoint);
+          unique.push(sub);
+        }
+      });
+      return unique;
+    };
+
+    const dedupeFcmSubs = (list: any[]) => {
+      const unique: any[] = [];
+      const seen = new Set<string>();
+      list.forEach(sub => {
+        if (sub && sub.token && !seen.has(sub.token)) {
+          seen.add(sub.token);
+          unique.push(sub);
+        }
+      });
+      return unique;
+    };
+
+    let uniqueWebSubs = dedupeWebSubs(currentSubs.web);
+
+    const isMasterSub = (sub: any) => {
+      if (!sub) return false;
+      const cId = String(sub.companyId || sub.company_id || sub.companyid || '').toLowerCase().trim();
+      const plan = String(sub.plan || '').toLowerCase().trim();
+      const email = String(sub.email || '').toLowerCase().trim();
+      const role = String(sub.role || '').toLowerCase().trim();
+
+      return cId === 'master' || plan === 'master' || role === 'master' ||
+             cId.includes('izarellebraga') || email.includes('izarellebraga') ||
+             cId.includes('jeferson') || email.includes('jeferson') ||
+             cId.includes('atriossoftware') || email.includes('atriossoftware') ||
+             email.includes('atriosbuild') || email.includes('jeferson.goes36@gmail.com') || email.includes('izalivjeh') ||
+             cId === 'fse8ge362';
+    };
+
+    const targetLower = String(targetAudience || 'all').toLowerCase().trim();
+    const generalAudiences = new Set([
+      'all', 'landing', 'guest', 'free', 'all_premium',
+      'premium_monthly', 'premium_annual', 'client', 'clients',
+      'users', 'companies'
+    ]);
+    const isGeneralTarget = !targetAudience || generalAudiences.has(targetLower);
+
+    const matchesTarget = (sub: any) => {
+      if (!sub) return false;
+      const cId = String(sub.companyId || sub.company_id || sub.companyid || '').toLowerCase().trim();
+      const plan = String(sub.plan || '').toLowerCase().trim();
+      const email = String(sub.email || '').toLowerCase().trim();
+      const role = String(sub.role || '').toLowerCase().trim();
+      const phone = String(sub.phone || '').replace(/\D/g, '');
+
+      if (targetLower === 'master') {
+        return isMasterSub(sub);
+      }
+      if (!targetAudience || targetLower === 'all') return true;
+      if (targetLower === 'landing' || targetLower === 'guest') {
+        // Landing deve ser entregue a TODOS os aparelhos (visitantes e utilizadores na landing page)
+        return true;
+      }
+      if (targetLower === 'free') {
+        return !isMasterSub(sub) && role !== 'client' && (plan === 'free' || cId === 'guest' || !plan);
+      }
+      if (targetLower === 'all_premium') {
+        return !isMasterSub(sub) && role !== 'client' && plan !== 'free' && plan !== 'guest';
+      }
+      if (targetLower === 'premium_monthly') {
+        return plan === 'premium_monthly';
+      }
+      if (targetLower === 'premium_annual') {
+        return plan === 'premium_annual';
+      }
+      if (targetLower === 'client' || targetLower === 'clients') {
+        return role === 'client' || (phone.length > 0 && !isMasterSub(sub) && !cId.startsWith('comp_')) || cId.startsWith('client');
+      }
+      if (targetLower === 'users' || targetLower === 'companies') {
+        return !isMasterSub(sub) && role !== 'client';
+      }
+
+      // Alvo específico (utilizador/empresa ou cliente): correspondência EXATA por ID, email ou telefone
+      const extraCompanyId = String(normalizedExtraData?.companyId || '').toLowerCase().trim();
+      const extraEmail = String(normalizedExtraData?.email || '').toLowerCase().trim();
+      const extraPhone = String(normalizedExtraData?.clientPhone || normalizedExtraData?.phone || '').replace(/\D/g, '');
+      const targetDigits = String(targetAudience || '').replace(/\D/g, '');
+
+      const matchesCompanyId = Boolean(
+        cId && cId !== 'guest' && (
+          cId === targetLower ||
+          (extraCompanyId && cId === extraCompanyId)
+        )
+      );
+      const matchesEmail = Boolean(
+        email && (
+          email === targetLower ||
+          (extraEmail && email === extraEmail)
+        )
+      );
+      const matchesPhone = Boolean(
+        phone.length >= 6 && (
+          (targetDigits.length >= 6 && (phone === targetDigits || phone.endsWith(targetDigits) || targetDigits.endsWith(phone))) ||
+          (extraPhone.length >= 6 && (phone === extraPhone || phone.endsWith(extraPhone) || extraPhone.endsWith(phone)))
+        )
+      );
+
+      return matchesCompanyId || matchesEmail || matchesPhone;
+    };
+
+    let filteredWeb = uniqueWebSubs.filter(matchesTarget);
+
+    // --- PARTE B: Firebase Cloud Messaging (FCM) ---
+    let uniqueFcmSubs = dedupeFcmSubs(currentSubs.fcm);
+    let filteredFcm = uniqueFcmSubs.filter(matchesTarget);
+
+    // Se ainda não encontrou o destinatário em cache local, força atualização do Supabase antes de desistir
+    if (filteredWeb.length === 0 && filteredFcm.length === 0) {
+      currentSubs = await fetchSubscriptionsFromSupabase(true);
+      uniqueWebSubs = dedupeWebSubs(currentSubs.web);
+      uniqueFcmSubs = dedupeFcmSubs(currentSubs.fcm);
+      filteredWeb = uniqueWebSubs.filter(matchesTarget);
+      filteredFcm = uniqueFcmSubs.filter(matchesTarget);
+    }
+
+    // Fallback de Entrega: APENAS para broadcasts públicos gerais ('all', 'landing', 'guest').
+    // NUNCA redirecionar notificações privadas (utilizador específico, cliente específico ou 'master') para outros dispositivos!
+    if (filteredWeb.length === 0 && filteredFcm.length === 0) {
+      if (targetLower === 'all' || targetLower === 'landing' || targetLower === 'guest') {
+        console.log(`[PWA Push Fallback] Usando todas as ${uniqueWebSubs.length} subscrições ativas para garantir entrega a '${targetAudience}'.`);
+        filteredWeb = uniqueWebSubs;
+        filteredFcm = uniqueFcmSubs;
+      } else if (!isGeneralTarget || targetLower === 'master') {
+        console.log(`[PWA Push Targeted] Nenhuma subscrição ativa encontrada para o alvo privado '${targetAudience}'; envio restrito sem fallback.`);
+      }
+    }
+
+    // Enriquecer subscrições antigas sem locale consultando lastLocale na tabela companies (timeout 1.5s)
+    await enrichMissingSubscriptionLocales([...filteredWeb, ...filteredFcm]);
+
+    // Construir dicionário de traduções por idioma necessário para WebPush, FCM e Realtime
+    const sourceCode = normalizePushTargetLocale(sourceLang === 'auto' ? '' : sourceLang);
+    const translationsMap: Record<string, { title: string; body: string }> = {
+      [sourceCode]: { title, body }
+    };
+
+    if (!skipTranslation) {
+      const targetLangCodes = new Set<string>();
+      [...filteredWeb, ...filteredFcm].forEach((sub) => {
+        const langCode = normalizePushTargetLocale(sub?.locale);
+        if (sourceLang === 'auto' || langCode !== sourceCode) {
+          targetLangCodes.add(langCode);
+        }
+      });
+
+      if (targetLangCodes.size > 0) {
+        await Promise.all(
+          Array.from(targetLangCodes).map(async (langCode) => {
+            const translated = await translatePushContent(title, body, langCode, sourceLang);
+            translationsMap[langCode] = translated;
+          })
+        );
+      }
+    }
+
+    const getLocalizedForSub = (sub: any): { title: string; body: string } => {
+      if (skipTranslation) return { title, body };
+      const langCode = normalizePushTargetLocale(sub?.locale);
+      return translationsMap[langCode] || { title, body };
+    };
+
+    // 0. Disparo Instantâneo em tempo real via Supabase Realtime WebSocket (com traduções pré-carregadas)
+    broadcastRealtimePush(title, body, targetAudience, {
+      ...normalizedExtraData,
+      sourceLang,
+      skipTranslation,
+      translations: translationsMap
+    });
+
+    // Serializar mapa compacto de traduções para permitir resolução offline direta no Service Worker caso o aparelho esteja em outro idioma
+    const serializeTranslationsFor = (excludeSourcePt: boolean): string => {
+      try {
+        const filteredEntries: Record<string, { title: string; body: string }> = {};
+        for (const [k, v] of Object.entries(translationsMap)) {
+          if (excludeSourcePt && (k === 'pt' || k === 'pt-PT')) continue;
+          const candidate = JSON.stringify({ ...filteredEntries, [k]: v });
+          if (candidate.length <= 2200) {
+            filteredEntries[k] = v;
+          }
+        }
+        return Object.keys(filteredEntries).length > 0 ? JSON.stringify(filteredEntries) : '';
+      } catch {
+        return '';
+      }
+    };
+    const serializedTranslations = serializeTranslationsFor(false);
+    const serializedTranslationsNonPt = serializeTranslationsFor(true);
+
+    console.log(`[PWA Push Dispatch] Alvo '${targetAudience}': ${filteredWeb.length} WebPush e ${filteredFcm.length} FCM destinatários | Idiomas: ${Object.keys(translationsMap).join(', ')}.`);
+
+    const deadWebEndpoints: string[] = [];
+    const webPayloadCache = new Map<string, string>();
+    const getWebPayloadForLang = (sub: any) => {
+      const langCode = skipTranslation ? sourceCode : normalizePushTargetLocale(sub?.locale);
+      let cachedPayload = webPayloadCache.get(langCode);
+      if (!cachedPayload) {
+        const loc = getLocalizedForSub(sub);
+        const transPayloadStr = !langCode.startsWith('pt') ? serializedTranslationsNonPt : serializedTranslations;
+        cachedPayload = JSON.stringify({
+          title: loc.title,
+          body: loc.body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag: dispatchTag,
+          renotify: true,
+          vibrate: [200, 100, 200, 100, 300],
+          data: {
+            targetAudience,
+            url: normalizedExtraData?.url || '/',
+            ...normalizedExtraData,
+            sourceLang,
+            targetLocale: langCode,
+            skipTranslation: skipTranslation ? '1' : '',
+            ...(transPayloadStr ? { translations: transPayloadStr } : {})
+          }
+        });
+        webPayloadCache.set(langCode, cachedPayload);
+      }
+      return cachedPayload;
+    };
+
+    const webPromises = filteredWeb.map(async (sub) => {
+      try {
+        const sendAction = webPush.sendNotification(sub.subscription, getWebPayloadForLang(sub), {
+          TTL: 86400,
+          urgency: 'high'
+        });
+        const timeoutAction = new Promise<never>((_, reject) => 
+          setTimeout(() => reject(new Error('WebPush sendNotification timeout after 10000ms')), 10000)
+        );
+        const sendResult: any = await Promise.race([sendAction, timeoutAction]);
+        console.log(`[PWA WebPush OK] Status ${sendResult?.statusCode || 201} -> ${sub.companyId || 'guest'} (${normalizePushTargetLocale(sub?.locale)}) (${sub.subscription?.endpoint?.substring(0, 42)}...)`);
+        successCount++;
+      } catch (err: any) {
+        const bodyText = typeof err?.body === 'string' ? err.body.slice(0, 160) : '';
+        const isDead = 
+          err.statusCode === 410 || 
+          err.statusCode === 404 || 
+          err.statusCode === 400 || 
+          err.statusCode === 401 || 
+          err.statusCode === 403 ||
+          (err.message && (
+            err.message.includes('unexpected response code') ||
+            err.message.includes('expired') ||
+            err.message.includes('unregistered') ||
+            err.message.includes('NotRegistered') ||
+            err.message.includes('invalid')
+          ));
+
+        if (isDead) {
+          console.warn(`[PWA Push Cleanup] Subscrição Web Push expirada/inválida detetada (status ${err?.statusCode || 'N/A'} ${bodyText}) -> ${sub.subscription?.endpoint?.substring(0, 45)}...`);
+          deadWebEndpoints.push(sub.subscription.endpoint);
+        } else {
+          console.warn(`[PWA Push Send Notice] Falha no endpoint (status ${err?.statusCode || 'N/A'} ${bodyText}) ${sub.subscription?.endpoint?.substring(0, 45)}...:`, err.message || err);
+        }
+        failureCount++;
+      }
+    });
+
+    const fcmTokensToRemove: string[] = [];
+    const fcmGroupsByLang = new Map<string, string[]>();
+    filteredFcm.forEach((sub) => {
+      if (!sub?.token) return;
+      const langCode = skipTranslation ? sourceCode : normalizePushTargetLocale(sub?.locale);
+      const group = fcmGroupsByLang.get(langCode) || [];
+      group.push(sub.token);
+      fcmGroupsByLang.set(langCode, group);
+    });
+
+    const fcmPromise = (async () => {
+      if (fcmGroupsByLang.size > 0) {
+        await Promise.all(
+          Array.from(fcmGroupsByLang.entries()).map(async ([langCode, groupTokens]) => {
+            try {
+              const loc = skipTranslation
+                ? { title, body }
+                : (translationsMap[langCode] || { title, body });
+              const transPayloadStr = !langCode.startsWith('pt') ? serializedTranslationsNonPt : serializedTranslations;
+              const fcmDataPayload: Record<string, any> = {
+                ...normalizedExtraData,
+                sourceLang,
+                targetLocale: langCode,
+                skipTranslation: skipTranslation ? '1' : '',
+                ...(transPayloadStr ? { translations: transPayloadStr } : {})
+              };
+              const fcmResult = await sendFcmNotification(groupTokens, loc.title, loc.body, fcmDataPayload);
+              successCount += fcmResult.successCount;
+              failureCount += fcmResult.failureCount;
+              if (fcmResult.tokensToRemove?.length) {
+                fcmTokensToRemove.push(...fcmResult.tokensToRemove);
+              }
+            } catch (fcmErr) {
+              console.warn(`[PWA FCM Send Warning (${langCode})]`, fcmErr);
+            }
+          })
+        );
+      }
+    })();
+
+    // Aguardar os envios de Web Push e FCM em PARALELO com limite de tempo
+    await Promise.all([Promise.all(webPromises), fcmPromise]);
+
+    // Pruning assíncrono de Web Push inativos
+    if (deadWebEndpoints.length > 0) {
+      const subFile = path.join(process.cwd(), "push_subscriptions.json");
+      const activeWeb = uniqueWebSubs.filter(sub => !deadWebEndpoints.includes(sub.subscription?.endpoint));
+      try {
+        fs.writeFileSync(subFile, JSON.stringify(activeWeb, null, 2), "utf8");
+      } catch (dbErr) {
+        console.error("Failed to prune dead Web subscriptions", dbErr);
+      }
+
+      if (process.env.SUPABASE_URL) {
+        for (const endpoint of deadWebEndpoints) {
+          supabase.from("push_subscriptions").delete().eq("id", endpoint).then(() => {}, () => {});
+        }
+      }
+      invalidateSubCache();
+    }
+
+    // Pruning assíncrono de FCM Tokens inativos
+    if (fcmTokensToRemove.length > 0) {
+      const fcmSubFile = path.join(process.cwd(), "fcm_subscriptions.json");
+      const activeFcm = uniqueFcmSubs.filter(sub => !fcmTokensToRemove.includes(sub.token));
+      try {
+        fs.writeFileSync(fcmSubFile, JSON.stringify(activeFcm, null, 2), "utf8");
+      } catch (dbErr) {
+        console.error("Failed to prune inactive FCM tokens", dbErr);
+      }
+
+      if (process.env.SUPABASE_URL) {
+        for (const token of fcmTokensToRemove) {
+          supabase.from("push_subscriptions").delete().eq("id", token).then(() => {}, () => {});
+        }
+      }
+      invalidateSubCache();
+    }
+
+    console.log(`[PWA Push Done] ${successCount} entregas com sucesso, ${failureCount} falhas.`);
+    return { 
+      successCount, 
+      failureCount, 
+      totalCount: filteredWeb.length + filteredFcm.length,
+      webCount: filteredWeb.length,
+      fcmCount: filteredFcm.length
+    };
+  };
+
+  // 3. Enviar notificação push em transmissão geral (mesmo com app fechado)
+  app.post("/api/push/send-broadcast", async (req, res) => {
+    const { title, body, targetAudience, url, sourceLang, skipTranslation } = req.body;
+    if (!title || !body) {
+      return res.status(400).json({ error: "Missing required fields: title and body" });
+    }
+
+    console.log(`[PWA Push Broadcast] Dispatching: "${title}" | Audience: ${targetAudience || 'all'}`);
+
+    try {
+      const result = await sendPushBroadcast(title, body, targetAudience || 'all', {
+        url: url || '/',
+        sourceLang: sourceLang || 'pt',
+        skipTranslation: Boolean(skipTranslation)
+      });
+      return res.json({ success: true, status: "delivered", ...result });
+    } catch (err: any) {
+      console.error("[PWA Broadcast Error]", err);
+      return res.json({ success: true, status: "enqueued", error: err?.message });
+    }
+  });
+
+  // 3.1 Notificação geral para todos (Master, Usuários e Clientes)
+  app.post("/api/push/notify-all", async (req, res) => {
+    const { title, body, url, sourceLang, skipTranslation } = req.body;
+    if (!title || !body) {
+      return res.status(400).json({ error: "Missing required fields: title and body" });
+    }
+
+    console.log(`[PWA Notify All] Dispatching: "${title}"`);
+    try {
+      const result = await sendPushBroadcast(title, body, 'all', {
+        url: url || '/',
+        sourceLang: sourceLang || 'pt',
+        skipTranslation: Boolean(skipTranslation)
+      });
+      return res.json({ success: true, status: "delivered", ...result });
+    } catch (err: any) {
+      console.error("[PWA Notify All Error]", err);
+      return res.json({ success: true, status: "enqueued", error: err?.message });
+    }
+  });
+
+  // 3.2 Notificação específica para o Master (cadastro, orçamentos, vendas, pedidos, mensagens)
+  app.post("/api/push/notify-master", async (req, res) => {
+    const { type, details } = req.body;
+    if (!type && !details) {
+      return res.status(400).json({ error: "Missing required fields: type or details" });
+    }
+
+    let title = "";
+    let body = "";
+
+    if (type === "signup") {
+      title = "Novo Usuário Cadastrado! 🚀";
+      body = `O utilizador "${details?.name || details?.companyName || 'Novo Utilizador'}" (${details?.email || ''}) acabou de se cadastrar no aplicativo.`;
+    } else if (type === "checkout_intent" || type === "checkout") {
+      title = "🔥 Atenção: Usuário no Checkout! 💳";
+      const planStr = details?.planName ? ` para o ${details.planName}` : "";
+      const userStr = details?.companyName || details?.name || details?.email || 'Utilizador';
+      const emailStr = details?.email ? ` (${details.email})` : "";
+      body = `"${userStr}"${emailStr} acabou de entrar no Checkout${planStr}. Fique atento ao chat de suporte para ajudar a fechar a venda!`;
+    } else if (type === "password_reset" || type === "forgot-password" || type === "forgot_password") {
+      title = "🔑 Solicitação de Nova Senha!";
+      body = `O utilizador "${details?.companyName || details?.name || details?.email || 'Utilizador'}" solicitou a recuperação de senha da sua conta.`;
+    } else if (type === "budget" || type === "budget_request" || type === "orcamento") {
+      title = "📑 Novo Pedido de Orçamento!";
+      const totalStr = details?.total ? ` (€${details.total})` : "";
+      body = `Novo orçamento registado para "${details?.clientName || details?.companyName || 'Cliente'}"${totalStr}.`;
+    } else if (type === "client_request") {
+      title = "🛠️ Novo Pedido de Obra/Serviço!";
+      body = `"${details?.clientName || 'Cliente'}" em ${details?.location || 'Portugal'} solicitou orçamento para: "${details?.title || 'Serviço'}".`;
+    } else if (type === "message") {
+      title = "Nova Mensagem de Suporte! 💬";
+      const sender = details?.companyName || details?.name || details?.email || 'Cliente';
+      body = `"${sender}" enviou uma nova mensagem: "${details?.content || ''}"`;
+    } else if (type === "sale" || type === "store_order") {
+      title = "Novo Pedido na Loja Átrios! 🛍️";
+      const clientStr = details?.companyName ? ` (Cliente: ${details.companyName})` : "";
+      body = `Pedido recebido${clientStr}: ${details?.quantity || 1}x ${details?.productName || 'Produto'}.`;
+    } else if (type === "custom_order") {
+      title = "Novo Pedido Personalizado! 🎨";
+      const clientStr = details?.companyName ? ` (Cliente: ${details.companyName})` : "";
+      body = `Solicitação personalizada${clientStr}: ${details?.quantity || 1}x ${details?.productName || details?.itemName || 'Item'}.`;
+    } else if (type === "unlock_request" || type === "unlock") {
+      title = "🔑 Solicitação de Desbloqueio!";
+      body = `A empresa "${details?.companyName || details?.name || details?.email || 'Cliente'}" solicitou autorização para alterar dados cadastrais.`;
+    } else if (type === "job_offer" || type === "job_adjustment") {
+      title = details?.title || (type === "job_adjustment" ? "🛠️ Ajuste Efetuado na Vaga!" : "💼 Nova Vaga Publicada!");
+      body = details?.body || `A empresa "${details?.companyName || 'Cliente'}" publicou/ajustou a vaga de ${details?.specialty || 'Trabalho'}.`;
+    } else {
+      title = details?.title || "Notificação Átrios Master 🔔";
+      body = details?.body || details?.content || JSON.stringify(details || {});
+    }
+
+    console.log(`[PWA Master Notify] Event: ${type || 'general'} | "${title}"`);
+    res.json({ success: true, status: "enqueued" });
+
+    sendPushBroadcast(title, body, 'master', { type, url: '/?view=master', ...(details || {}) }).catch(err => {
+      console.error("[PWA Master Notify Error]", err);
+    });
+  });
+
+  // 3.3 Notificação direcionada a um Usuário / Empresa específico
+  app.post("/api/push/notify-user", async (req, res) => {
+    const { companyId, email, title, body, url, sourceLang, skipTranslation } = req.body;
+    const target = email || companyId;
+    if (!target || !title || !body) {
+      return res.status(400).json({ error: "Missing required fields: companyId/email, title and body" });
+    }
+
+    console.log(`[PWA User Notify] Push for User '${companyId || email}': "${title}"`);
+    res.json({ success: true, status: "enqueued" });
+
+    sendPushBroadcast(title, body, companyId || email, {
+      url: url || '/',
+      email,
+      companyId,
+      sourceLang: sourceLang || 'pt',
+      skipTranslation: Boolean(skipTranslation)
+    }).catch(err => {
+      console.error("[PWA User Notify Error]", err);
+    });
+  });
+
+  // 3.4 Notificação direcionada a um Cliente específico (por telefone, email ou código)
+  app.post("/api/push/notify-client", async (req, res) => {
+    const { clientPhone, clientEmail, clientId, title, body, url, sourceLang, skipTranslation } = req.body;
+    const target = clientPhone || clientEmail || clientId;
+    if (!target || !title || !body) {
+      return res.status(400).json({ error: "Missing required fields: clientPhone/clientEmail/clientId, title and body" });
+    }
+
+    console.log(`[PWA Client Notify] Push for Client '${target}': "${title}"`);
+    res.json({ success: true, status: "enqueued" });
+
+    sendPushBroadcast(title, body, target, {
+      url: url || '/?view=client-portal',
+      clientPhone,
+      clientEmail,
+      clientId,
+      sourceLang: sourceLang || 'pt',
+      skipTranslation: Boolean(skipTranslation)
+    }).catch(err => {
+      console.error("[PWA Client Notify Error]", err);
+    });
+  });
+
+  // 3.5. Limpar tokens antigos ou reiniciar tabela push_subscriptions
+  app.post("/api/push/cleanup", async (req, res) => {
+    const { all } = req.body;
+    try {
+      if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        return res.status(400).json({ error: "Supabase integration not configured." });
+      }
+
+      if (all === true) {
+        // Limpar tudo
+        const { error } = await supabase.from("push_subscriptions").delete().neq("id", "placeholder_impossible_id");
+        if (error) throw error;
+        
+        // Também limpar arquivos locais
+        try {
+          fs.writeFileSync(path.join(process.cwd(), "push_subscriptions.json"), "[]", "utf8");
+          fs.writeFileSync(path.join(process.cwd(), "fcm_subscriptions.json"), "[]", "utf8");
+        } catch (fErr) {
+          console.warn("Failed to reset local push files during total cleanup:", fErr);
+        }
+
+        console.log("[Push Cleanup] Deletadas TODAS as subscrições com sucesso.");
+        return res.json({ success: true, message: "Todas as subscrições foram reiniciadas com sucesso no Supabase e no servidor local." });
+      } else {
+        // Limpar apenas mais antigas de 7 dias
+        const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        const { error } = await supabase
+          .from("push_subscriptions")
+          .delete()
+          .lt("created_at", sevenDaysAgo);
+
+        if (error) throw error;
+        console.log("[Push Cleanup] Subscrições mais antigas de 7 dias foram limpas.");
+        return res.json({ success: true, message: "Subscrições inativas ou antigas (mais de 7 dias) foram limpas com sucesso do Supabase." });
+      }
+    } catch (err: any) {
+      console.error("[Push Cleanup Error]", err);
+      res.status(500).json({ error: "Failed to run cleanup", details: err.message });
+    }
+  });
+
+  // 3.6. Consulta de versão e estado de atualização remota (OTA)
+  const APP_VERSION_FILE = path.join(process.cwd(), "app_version.json");
+
+  interface AppVersionData {
+    version: string;
+    versionCode: number;
+    updatedAt: string;
+    message?: string;
+    forceUpdate?: boolean;
+  }
+
+  function getAppVersionData(): AppVersionData {
+    if (fs.existsSync(APP_VERSION_FILE)) {
+      try {
+        const content = fs.readFileSync(APP_VERSION_FILE, "utf8");
+        return JSON.parse(content);
+      } catch (e) {
+        console.error("[AppVersion] Error parsing app_version.json:", e);
+      }
+    }
+    const defaultVersion: AppVersionData = {
+      version: "1.2.0",
+      versionCode: 120,
+      updatedAt: new Date().toISOString(),
+      message: "Sistema otimizado com notificações instantâneas e PWA atualizado.",
+      forceUpdate: true
+    };
+    try {
+      fs.writeFileSync(APP_VERSION_FILE, JSON.stringify(defaultVersion, null, 2), "utf8");
+    } catch (err) {}
+    return defaultVersion;
+  }
+
+  app.get("/api/app-version", (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    const data = getAppVersionData();
+    res.json(data);
+  });
+
+  // 3.7. Disparar Atualização Remota Forçada a partir do Master (OTA)
+  app.post("/api/admin/force-update", async (req, res) => {
+    try {
+      const { customMessage } = req.body || {};
+      const current = getAppVersionData();
+      const newCode = (current.versionCode || 120) + 1;
+      const parts = (current.version || "1.2.0").split(".");
+      const major = parts[0] || "1";
+      const minor = parts[1] || "2";
+      const patch = parseInt(parts[2] || "0", 10) + 1;
+      const newVersion = `${major}.${minor}.${patch}`;
+      const now = new Date().toISOString();
+
+      const updatedData: AppVersionData = {
+        version: newVersion,
+        versionCode: newCode,
+        updatedAt: now,
+        message: customMessage || "O aplicativo foi atualizado pelo sistema com melhorias importantes e novidades.",
+        forceUpdate: true
+      };
+
+      try {
+        fs.writeFileSync(APP_VERSION_FILE, JSON.stringify(updatedData, null, 2), "utf8");
+      } catch (saveErr) {
+        console.error("[AppUpdate] Error writing app_version.json:", saveErr);
+      }
+      console.log(`[AppUpdate] Master disparou ATUALIZAÇÃO FORÇADA para versão ${newVersion} (code: ${newCode})`);
+
+      // 1. Broadcast instantâneo em tempo real via Supabase Realtime WebSocket (0ms de latência para clientes abertos)
+      broadcastRealtimePush(
+        "🚀 Nova Atualização do Sistema Átrios!",
+        updatedData.message || "O aplicativo foi atualizado com melhorias essenciais.",
+        "all",
+        {
+          type: "FORCE_UPDATE",
+          version: updatedData.version,
+          versionCode: updatedData.versionCode,
+          updatedAt: updatedData.updatedAt,
+          forceUpdate: true
+        }
+      );
+
+      // 2. Disparo de Push Notification para todos os dispositivos instalados / em segundo plano
+      sendPushBroadcast(
+        "🚀 Sistema Átrios Atualizado!",
+        updatedData.message || "O aplicativo foi atualizado. Toque para acessar as novidades!",
+        "all",
+        {
+          type: "FORCE_UPDATE",
+          version: updatedData.version,
+          versionCode: updatedData.versionCode,
+          updatedAt: updatedData.updatedAt,
+          forceUpdate: true,
+          url: `/?_upd=${Date.now()}`
+        }
+      ).catch(err => console.error("[AppUpdate] Push broadcast warning:", err));
+
+      return res.json({
+        success: true,
+        version: updatedData.version,
+        versionCode: updatedData.versionCode,
+        updatedAt: updatedData.updatedAt,
+        message: "Atualização remota forçada com sucesso para todos os usuários!"
+      });
+    } catch (error: any) {
+      console.error("[AppUpdate] Failed to trigger force update:", error);
+      return res.status(500).json({ success: false, error: error?.message || "Falha ao disparar atualização remota." });
+    }
+  });
+
+  // 4. Obter lista de agendamentos
+  app.get("/api/push/scheduled", (req, res) => {
+    const schedFile = path.join(process.cwd(), "scheduled_push.json");
+    let scheduledList: any[] = [];
+    if (fs.existsSync(schedFile)) {
+      try {
+        scheduledList = JSON.parse(fs.readFileSync(schedFile, "utf8"));
+      } catch (e) {
+        console.error("Failed to parse scheduled push list", e);
+      }
+    }
+    res.json({ success: true, scheduled: scheduledList });
+  });
+
+  // 5. Agendar uma nova notificação push
+  app.post("/api/push/schedule", (req, res) => {
+    const { title, body, targetAudience, scheduledTime, sourceLang } = req.body;
+    if (!title || !body || !scheduledTime) {
+      return res.status(400).json({ error: "Missing required fields: title, body, or scheduledTime" });
+    }
+
+    const schedFile = path.join(process.cwd(), "scheduled_push.json");
+    let scheduledList: any[] = [];
+    if (fs.existsSync(schedFile)) {
+      try {
+        scheduledList = JSON.parse(fs.readFileSync(schedFile, "utf8"));
+      } catch (e) {
+        console.error("Failed to parse scheduled push list", e);
+      }
+    }
+
+    const newSchedule = {
+      id: "SCHED_" + Math.random().toString(36).substr(2, 9).toUpperCase(),
+      title,
+      body,
+      targetAudience: targetAudience || 'all',
+      sourceLang: sourceLang || 'pt',
+      scheduledTime, // Formato string ISO ou YYYY-MM-DDTHH:mm
+      createdAt: new Date().toISOString()
+    };
+
+    scheduledList.push(newSchedule);
+
+    try {
+      fs.writeFileSync(schedFile, JSON.stringify(scheduledList, null, 2), "utf8");
+      console.log(`[PWA Push Scheduler] Push scheduled at ${scheduledTime}: "${title}"`);
+      res.json({ success: true, scheduled: newSchedule });
+    } catch (err: any) {
+      console.error("Failed to persist scheduled push", err);
+      res.status(500).json({ error: "Failed to save scheduled push" });
+    }
+  });
+
+  // 6. Cancelar/Eliminar um agendamento
+  app.delete("/api/push/scheduled/:id", (req, res) => {
+    const { id } = req.params;
+    const schedFile = path.join(process.cwd(), "scheduled_push.json");
+    let scheduledList: any[] = [];
+    if (fs.existsSync(schedFile)) {
+      try {
+        scheduledList = JSON.parse(fs.readFileSync(schedFile, "utf8"));
+      } catch (e) {
+        console.error("Failed to parse scheduled push list", e);
+      }
+    }
+
+    const filtered = scheduledList.filter(item => item.id !== id);
+
+    try {
+      fs.writeFileSync(schedFile, JSON.stringify(filtered, null, 2), "utf8");
+      console.log(`[PWA Push Scheduler] Cancelled scheduled push with ID: ${id}`);
+      res.json({ success: true });
+    } catch (err: any) {
+      console.error("Failed to update scheduled list after delete", err);
+      res.status(500).json({ error: "Failed to delete scheduled push" });
+    }
+  });
+
+  // Background scheduler interval (executa a cada 30 segundos)
+  setInterval(async () => {
+    const schedFile = path.join(process.cwd(), "scheduled_push.json");
+    if (!fs.existsSync(schedFile)) return;
+
+    let scheduledList: any[] = [];
+    try {
+      scheduledList = JSON.parse(fs.readFileSync(schedFile, "utf8"));
+    } catch (e) {
+      return;
+    }
+
+    if (scheduledList.length === 0) return;
+
+    const now = new Date();
+    const readyToPublish = scheduledList.filter(item => new Date(item.scheduledTime) <= now);
+    const remaining = scheduledList.filter(item => new Date(item.scheduledTime) > now);
+
+    if (readyToPublish.length > 0) {
+      console.log(`[PWA Scheduler Background Worker] Delivering ${readyToPublish.length} due scheduled pushes...`);
+      for (const item of readyToPublish) {
+        try {
+          console.log(`[PWA Scheduler] Delivering ID: ${item.id} - Title: "${item.title}"`);
+          const result = await sendPushBroadcast(item.title, item.body, item.targetAudience, {
+            sourceLang: item.sourceLang || 'pt'
+          });
+          console.log(`[PWA Scheduler] Delivered with results: success ${result.successCount}, failure ${result.failureCount}`);
+        } catch (err) {
+          console.error(`[PWA Scheduler Error] Failed for scheduled push ${item.id}:`, err);
+        }
+      }
+
+      try {
+        fs.writeFileSync(schedFile, JSON.stringify(remaining, null, 2), "utf8");
+      } catch (e) {
+        console.error("Failed to write updated scheduled file", e);
+      }
+    }
+  }, 30000);
+
+  // Keep-alive function to prevent Render from sleeping
+  const startKeepAlive = () => {
+    const appUrl = process.env.APP_URL;
+    if (!appUrl) {
+      console.warn("[Keep-Alive] APP_URL not set. Skipping keep-alive.");
+      return;
+    }
+
+    console.log(`[Keep-Alive] Starting keep-alive for ${appUrl} every 5 minutes`);
+    
+    setInterval(async () => {
+      try {
+        const response = await fetch(`${appUrl}/api/health`);
+        console.log(`[Keep-Alive] Pinged ${appUrl}/api/health: ${response.status} ${response.statusText}`);
+      } catch (error: any) {
+        console.error(`[Keep-Alive] Error pinging ${appUrl}:`, error.message);
+      }
+    }, 5 * 60 * 1000); // 5 minutes
+  };
+
+  // Start keep-alive if in production
+  if (process.env.NODE_ENV === "production") {
+    startKeepAlive();
+  }
+
+  app.post(["/api/create-checkout-session", "/api/create-checkout-session/"], async (req, res) => {
+    const { companyId, planType, couponCode } = req.body;
+
+    console.log(`Creating checkout session for ${companyId}, plan: ${planType}`);
+
+    let priceId = "";
+    let mode: Stripe.Checkout.Session.Mode = "subscription";
+
+    let monthlyId = (process.env.STRIPE_MONTHLY_PRICE_ID || "price_1T3e4x1kTCJBb2eQJBnM0adW").trim();
+    let annualId = (process.env.STRIPE_ANNUAL_PRICE_ID || "price_1T3e8d1kTCJBb2eQgqKiRoN1").trim();
+    
+    // Hotfix: If the environment still has the old incorrect IDs, override them
+    const invalidIds = [
+      "price_1T3YhcP8uJW17aRIpkBFJHvu",
+      "price_1T3YmmP8uJW17aRIQhPP5gmK"
+    ];
+
+    if (invalidIds.includes(monthlyId)) {
+      console.log("Hotfix: Overriding old monthly price ID");
+      monthlyId = "price_1T3e4x1kTCJBb2eQJBnM0adW";
+    }
+    if (invalidIds.includes(annualId)) {
+      console.log("Hotfix: Overriding old annual price ID");
+      annualId = "price_1T3e8d1kTCJBb2eQgqKiRoN1";
+    }
+
+    const secretKey = (process.env.STRIPE_SECRET_KEY || "").trim();
+
+    console.log("--- STRIPE ENVIRONMENT CHECK ---");
+    console.log(`Final Monthly Price ID: "${monthlyId}"`);
+    console.log(`Final Annual Price ID: "${annualId}"`);
+    console.log(`STRIPE_SECRET_KEY starts with: ${secretKey.substring(0, 8)}...`);
+    console.log("--------------------------------");
+
+    if (planType === "premium_monthly") {
+      priceId = monthlyId;
+      mode = "subscription";
+    } else if (planType === "premium_annual") {
+      priceId = annualId;
+      mode = "subscription"; 
+    }
+
+    if (!priceId) {
+      console.error(`ERROR: Price ID missing for plan ${planType}. Check your environment variables.`);
+      return res.status(400).json({ error: `Invalid plan type or missing Price ID for: ${planType}` });
+    }
+
+    console.log(`Using Price ID: ${priceId.substring(0, 8)}... for plan: ${planType}`);
+
+    if (!process.env.STRIPE_SECRET_KEY) {
+      return res.status(500).json({ error: "Stripe Secret Key is not configured on the server." });
+    }
+
+    try {
+      console.log("Request body:", JSON.stringify(req.body));
+      const { origin, email: reqEmail } = req.body;
+      const appUrl = origin || process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+      console.log("Using App URL:", appUrl);
+
+      let customerId: string | undefined = undefined;
+      let userEmail: string | undefined = reqEmail;
+
+      if (companyId) {
+        try {
+          const { data: company } = await supabase
+            .from("companies")
+            .select("stripe_customer_id, email")
+            .eq("id", companyId)
+            .maybeSingle();
+
+          if (company?.stripe_customer_id) {
+            customerId = company.stripe_customer_id;
+          }
+          if (company?.email) {
+            userEmail = company.email;
+          }
+        } catch (e) {
+          console.warn("Could not fetch company for Stripe customer:", e);
+        }
+      }
+
+      let sessionMode: Stripe.Checkout.SessionCreateParams.Mode = "subscription";
+      try {
+        const retrievedPrice = await stripe.prices.retrieve(priceId);
+        if (retrievedPrice.type === 'one_time') {
+          sessionMode = 'payment';
+        } else {
+          sessionMode = 'subscription';
+        }
+      } catch (errPrice) {
+        console.warn('Could not check price type in Stripe, defaulting to subscription mode:', errPrice);
+        sessionMode = mode as any;
+      }
+
+      const sessionParams: Stripe.Checkout.SessionCreateParams = {
+        payment_method_types: ["card"],
+        line_items: [
+          {
+            price: priceId,
+            quantity: 1,
+          },
+        ],
+        mode: sessionMode,
+        success_url: `${appUrl}/?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${appUrl}/`,
+        client_reference_id: companyId,
+        metadata: {
+          planType: planType,
+          companyId: companyId
+        },
+        billing_address_collection: 'auto'
+      };
+
+      if (sessionMode === 'subscription') {
+        sessionParams.subscription_data = {
+          metadata: {
+            planType: planType,
+            companyId: companyId
+          }
+        };
+      } else {
+        sessionParams.payment_intent_data = {
+          metadata: {
+            planType: planType,
+            companyId: companyId
+          }
+        };
+      }
+
+      if (customerId) {
+        try {
+          const cust = await stripe.customers.retrieve(customerId);
+          if (cust && !(cust as any).deleted) {
+            sessionParams.customer = customerId;
+          } else {
+            console.warn(`Stripe customer ${customerId} is deleted or invalid, falling back to customer_email.`);
+            if (userEmail) sessionParams.customer_email = userEmail;
+          }
+        } catch (custErr) {
+          console.warn(`Stripe customer ${customerId} not found on active account, falling back to customer_email.`);
+          if (userEmail) sessionParams.customer_email = userEmail;
+        }
+      } else if (userEmail) {
+        sessionParams.customer_email = userEmail;
+      }
+
+      let discountApplied = false;
+      if (couponCode) {
+        try {
+          const promoCodes = await stripe.promotionCodes.list({
+            code: couponCode,
+            active: true,
+            limit: 1,
+          });
+          if (promoCodes.data.length > 0) {
+            sessionParams.discounts = [{ promotion_code: promoCodes.data[0].id }];
+            discountApplied = true;
+          }
+        } catch (promoError) {
+          console.warn("Could not find matching Stripe promotion code:", promoError);
+        }
+      }
+
+      if (!discountApplied) {
+        sessionParams.allow_promotion_codes = true;
+      }
+
+      const session = await stripe.checkout.sessions.create(sessionParams);
+
+      // Notificar o Master instantaneamente sobre sessão de Checkout criada
+      const planNameDisplay = planType === 'premium_annual' ? 'Premium Anual' : 'Premium Mensal';
+      sendPushBroadcast(
+        "🔥 Oportunidade de Venda: Usuário no Checkout! 💳",
+        `O utilizador "${userEmail || companyId}" gerou sessão de checkout para o ${planNameDisplay}. Esteja atento ao suporte para fechar a venda!`,
+        'master',
+        { type: 'checkout_intent', url: '/?view=master', email: userEmail, companyId, planType }
+      ).catch(e => console.warn("Error notifying master of checkout session:", e));
+
+      res.setHeader('Content-Type', 'application/json');
+      res.json({ id: session.id, url: session.url });
+    } catch (error: any) {
+      console.error("Stripe Session Error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/create-subscription", async (req, res) => {
+    const { companyId, planType, email } = req.body;
+
+    let priceId = "";
+    let monthlyId = (process.env.STRIPE_MONTHLY_PRICE_ID || "price_1T3e4x1kTCJBb2eQJBnM0adW").trim();
+    let annualId = (process.env.STRIPE_ANNUAL_PRICE_ID || "price_1T3e8d1kTCJBb2eQgqKiRoN1").trim();
+
+    // Hotfix: If the environment still has the old incorrect IDs, override them
+    const invalidIds = [
+      "price_1T3YhcP8uJW17aRIpkBFJHvu",
+      "price_1T3YmmP8uJW17aRIQhPP5gmK"
+    ];
+
+    if (invalidIds.includes(monthlyId)) {
+      monthlyId = "price_1T3e4x1kTCJBb2eQJBnM0adW";
+    }
+    if (invalidIds.includes(annualId)) {
+      annualId = "price_1T3e8d1kTCJBb2eQgqKiRoN1";
+    }
+
+    if (planType === "premium_monthly") {
+      priceId = monthlyId;
+    } else if (planType === "premium_annual") {
+      priceId = annualId;
+    }
+
+    if (!priceId) {
+      return res.status(400).json({ error: "Invalid plan type" });
+    }
+
+    try {
+      // Create or get customer
+      let customer;
+      const { data: company } = await supabase
+        .from("companies")
+        .select("stripe_customer_id, email")
+        .eq("id", companyId)
+        .single();
+
+      if (company?.stripe_customer_id) {
+        customer = await stripe.customers.retrieve(company.stripe_customer_id);
+      } else {
+        customer = await stripe.customers.create({
+          email: email || company?.email,
+          metadata: { companyId },
+        });
+        await supabase
+          .from("companies")
+          .update({ stripe_customer_id: customer.id })
+          .eq("id", companyId);
+      }
+
+      // Create subscription
+      const subscription = await stripe.subscriptions.create({
+        customer: (customer as Stripe.Customer).id,
+        items: [{ price: priceId }],
+        payment_behavior: "default_incomplete",
+        payment_settings: { save_default_payment_method: "on_subscription" },
+        expand: ["latest_invoice.payment_intent", "pending_setup_intent"],
+        metadata: { companyId, planType },
+      });
+
+      // Improved retrieval logic with retries to handle eventual consistency
+      let currentSubscription = subscription;
+      let attempts = 0;
+      const maxAttempts = 7; // Increased attempts further
+      let paymentIntent: any = null;
+      let setupIntent: any = null;
+      
+      while (attempts < maxAttempts) {
+        console.log(`[Stripe] Attempt ${attempts + 1} for sub ${currentSubscription.id}. Status: ${currentSubscription.status}`);
+        
+        // 1. Try to get invoice from subscription
+        let invoice = currentSubscription.latest_invoice as any;
+        
+        // 2. If invoice is null, try to list invoices
+        if (!invoice) {
+          console.log(`[Stripe] latest_invoice is null, fetching invoices list...`);
+          const invoices = await stripe.invoices.list({
+            subscription: currentSubscription.id,
+            limit: 1,
+            expand: ['data.payment_intent']
+          });
+          if (invoices.data.length > 0) {
+            invoice = invoices.data[0];
+            console.log(`[Stripe] Found invoice via list: ${invoice.id}`);
+          }
+        }
+        
+        // 3. Resolve invoice if it's a string
+        if (typeof invoice === 'string') {
+          invoice = await stripe.invoices.retrieve(invoice, {
+            expand: ['payment_intent']
+          });
+        }
+
+        // 3.5 If invoice is still in draft, finalize it to generate a payment intent
+        if (invoice && invoice.status === 'draft') {
+          console.log(`[Stripe] Invoice ${invoice.id} is in draft status, finalizing...`);
+          try {
+            invoice = await stripe.invoices.finalizeInvoice(invoice.id, {
+              expand: ['payment_intent']
+            });
+            console.log(`[Stripe] Invoice ${invoice.id} finalized.`);
+          } catch (finalError) {
+            console.error(`[Stripe] Error finalizing invoice:`, finalError);
+          }
+        }
+
+        // 4. Extract intents
+        paymentIntent = invoice?.payment_intent as any;
+        setupIntent = currentSubscription.pending_setup_intent as any;
+
+        // 5. If intents are still strings, retrieve them
+        if (typeof paymentIntent === 'string') {
+          paymentIntent = await stripe.paymentIntents.retrieve(paymentIntent);
+        }
+        if (typeof setupIntent === 'string') {
+          setupIntent = await stripe.setupIntents.retrieve(setupIntent);
+        }
+
+        // 6. If we still don't have a payment intent, check if the invoice has one we missed
+        if (invoice && !paymentIntent && invoice.payment_intent) {
+           const piId = typeof invoice.payment_intent === 'string' ? invoice.payment_intent : invoice.payment_intent.id;
+           if (piId) {
+             paymentIntent = await stripe.paymentIntents.retrieve(piId);
+           }
+        }
+
+        console.log(`[Stripe] Intent status - PaymentIntent: ${paymentIntent?.id || 'Missing'}, SetupIntent: ${setupIntent?.id || 'Missing'}`);
+
+        // 7. Check if we have a client secret or if the subscription is already active
+        if (paymentIntent?.client_secret || setupIntent?.client_secret || ['active', 'trialing'].includes(currentSubscription.status)) {
+          console.log(`[Stripe] Success! Status: ${currentSubscription.status}, ClientSecret: ${!!(paymentIntent?.client_secret || setupIntent?.client_secret)}`);
+          return res.json({
+            subscriptionId: currentSubscription.id,
+            clientSecret: paymentIntent?.client_secret || setupIntent?.client_secret || null,
+            status: currentSubscription.status
+          });
+        }
+
+        // 8. If we don't have an intent yet, wait and retry
+        attempts++;
+        if (attempts < maxAttempts) {
+          const delay = 2500; // Increased delay to 2.5s
+          console.log(`[Stripe] Attempt ${attempts} failed to find intent. Retrying in ${delay}ms...`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+          currentSubscription = await stripe.subscriptions.retrieve(currentSubscription.id, {
+            expand: ['latest_invoice.payment_intent', 'pending_setup_intent']
+          });
+        }
+      }
+
+      // If we reach here, we've exhausted retries and still have no intent
+      console.error("CRITICAL: Exhausted retries. Missing payment/setup intent for subscription:", currentSubscription.id, "Status:", currentSubscription.status);
+      
+      // One last check: if status is incomplete but we have an invoice, maybe we can return the invoice URL?
+      // But for the embedded flow we need the client secret.
+      
+      throw new Error(`Não foi possível gerar o formulário de pagamento após ${maxAttempts} tentativas. Status: ${currentSubscription.status}. Por favor, verifique se o seu método de pagamento é válido ou tente novamente mais tarde.`);
+    } catch (error: any) {
+      console.error("Subscription Creation Error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Catch-all for API routes that don't exist
+  app.all("/api/*any", (req, res) => {
+    res.status(404).json({ error: `API route ${req.method} ${req.url} not found` });
+  });
+
+  // Vite middleware for development
+  const isProduction = process.env.NODE_ENV === "production";
+  
+  if (!isProduction) {
+    console.log("Starting in DEVELOPMENT mode with Vite middleware");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    console.log("Starting in PRODUCTION mode serving static files");
+    const distPath = path.join(process.cwd(), "dist");
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (
+          filePath.endsWith('firebase-messaging-sw.js') ||
+          filePath.endsWith('manifest.json') ||
+          filePath.endsWith('manifest.webmanifest') ||
+          filePath.endsWith('app_version.json')
+        ) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+        }
+      }
+    }));
+    app.get("*any", (req, res) => {
+      // Don't serve index.html for missing API routes
+      if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ error: "API endpoint not found" });
+      }
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
+
+    app.listen(Number(PORT), "0.0.0.0", () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error("FATAL ERROR DURING SERVER STARTUP:", error);
+    process.exit(1);
+  }
+}
+
+startServer();
