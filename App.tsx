@@ -129,6 +129,19 @@ import LandingPage from './components/LandingPage';
 import FullscreenIntroBanner from './components/FullscreenIntroBanner';
 import VoiceTranslator from './components/VoiceTranslator';
 import { LOCALE_OPTIONS } from './components/landingExtendedTranslations';
+import { getAuthToken, getAuthRole, getAuthEmail, getAuthHeaders, setAuthSession, clearAuthSession } from './services/authSession';
+
+const MASTER_EMAILS = ['jeferson.goes36@gmail.com', 'atriossoftware@gmail.com', 'izarellebraga@gmail.com'];
+
+const getActiveMasterEmail = (): string => {
+  const authEmail = getAuthEmail();
+  if (authEmail) return authEmail;
+  try {
+    const stored = localStorage.getItem('atrios_master_email');
+    if (stored && stored.trim()) return stored.trim().toLowerCase();
+  } catch {}
+  return 'jeferson.goes36@gmail.com';
+};
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -259,6 +272,12 @@ const App: React.FC = () => {
       if (params.get('portal') === 'client' || params.get('view') === 'client-portal') {
         return 'client-portal';
       }
+      if (params.get('view') === 'master') {
+        return getAuthToken() && getAuthRole() === 'master' ? 'master' : 'login';
+      }
+    }
+    if (session?.view === 'master' && !(getAuthToken() && getAuthRole() === 'master')) {
+      return 'login';
     }
     return (session?.view as any) || 'landing';
   });
@@ -378,6 +397,10 @@ const App: React.FC = () => {
   const [showJobsComingSoonModal, setShowJobsComingSoonModal] = useState<boolean>(false);
   const [showLogoutConfirmModal, setShowLogoutConfirmModal] = useState<boolean>(false);
   const [showFullscreenIntro, setShowFullscreenIntro] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const params = extractUrlRoutingParams();
+      if (params.get('view') === 'master' || params.get('view') === 'login') return false;
+    }
     // Show intro banner initially before reaching landing page if not in a logged in user session
     if (session?.companyId) return false;
     return true;
@@ -467,6 +490,17 @@ const App: React.FC = () => {
         setView('client-portal');
         return;
       }
+
+      // Painel Master (?view=master)
+      if (urlView === 'master') {
+        setShowFullscreenIntro(false);
+        if (getAuthToken() && getAuthRole() === 'master') {
+          setView('master');
+        } else {
+          setView('login');
+        }
+        return;
+      }
     };
 
     handleUrlRouting();
@@ -540,7 +574,7 @@ const App: React.FC = () => {
       const companyId = isMaster ? "master" : (isClient ? (clientSessionPhone || "client") : (currentUser?.id || "guest"));
       const plan = isMaster ? "master" : (isClient ? "client" : (currentUser?.plan || "free"));
       const role = isMaster ? "master" : (isClient ? "client" : "user");
-      const email = isMaster ? "izarellebraga@gmail.com" : (currentUser?.email || "");
+      const email = isMaster ? getActiveMasterEmail() : (currentUser?.email || "");
       const name = isMaster ? "Master Admin" : (isClient && clientSessionPhone ? `Cliente (${clientSessionPhone})` : (currentUser?.name || currentUser?.companyName || ""));
       const phone = isClient ? clientSessionPhone : (currentUser?.phone || currentUser?.contactPhone || "");
 
@@ -621,7 +655,7 @@ const App: React.FC = () => {
         void syncPushLocale(activeLoc, {
           fcmToken: cachedFcm || undefined,
           companyId: v === 'master' ? 'master' : u?.id,
-          email: v === 'master' ? (u?.email || 'izarellebraga@gmail.com') : u?.email,
+          email: v === 'master' ? (u?.email || getActiveMasterEmail()) : u?.email,
           phone: u?.phone || u?.contactPhone
         });
       };
@@ -1106,7 +1140,7 @@ const App: React.FC = () => {
         : (isClient ? 'client' : (effectiveUser?.plan || 'free'));
       const uEmail = isClient
         ? ''
-        : (currentUser?.email || (isMaster ? 'izarellebraga@gmail.com' : (effectiveUser?.email || '')));
+        : (currentUser?.email || (isMaster ? getActiveMasterEmail() : (effectiveUser?.email || '')));
       const uRole = isMaster
         ? 'master'
         : (isClient ? 'client' : (effectiveUser?.role || (cId === 'guest' ? 'guest' : 'user')));
@@ -1582,8 +1616,41 @@ const App: React.FC = () => {
     }
   }, [isEditingBudget]);
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const savedSession = getSession();
+        if (savedSession?.view === 'master') {
+          return localStorage.getItem('atrios_master_email') || '';
+        }
+      } catch {}
+    }
+    return '';
+  });
   const [password, setPassword] = useState('');
+  const [masterAuthStatus, setMasterAuthStatus] = useState<{ needsSetup: boolean; hasEnvPasscode: boolean } | null>(null);
+  const [masterSetupConfirmPass, setMasterSetupConfirmPass] = useState('');
+  const [isMasterAuthSubmitting, setIsMasterAuthSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (view === 'master' && !(getAuthToken() && getAuthRole() === 'master')) {
+      setView('login');
+      return;
+    }
+    if (view === 'login') {
+      fetch('/api/auth/master-status', { cache: 'no-store' })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data && typeof data.needsSetup === 'boolean') {
+            setMasterAuthStatus({
+              needsSetup: Boolean(data.needsSetup),
+              hasEnvPasscode: Boolean(data.hasEnvPasscode)
+            });
+          }
+        })
+        .catch(() => {});
+    }
+  }, [view]);
   const [companyName, setCompanyName] = useState('');
 
   const [settingsLogo, setSettingsLogo] = useState<string | undefined>(undefined);
@@ -2123,7 +2190,7 @@ const App: React.FC = () => {
     void syncPushLocale(locale, {
       fcmToken,
       companyId: view === 'master' ? 'master' : currentUser?.id,
-      email: view === 'master' ? (currentUser?.email || 'izarellebraga@gmail.com') : currentUser?.email,
+      email: view === 'master' ? (currentUser?.email || getActiveMasterEmail()) : currentUser?.email,
       phone: currentUser?.phone || currentUser?.contactPhone
     });
   }, [locale, currentUser?.id, view, fcmToken]);
@@ -2414,15 +2481,103 @@ const App: React.FC = () => {
     setShowLogoutConfirmModal(true);
   };
 
+  const completeMasterSignIn = (token: string, masterEmail: string) => {
+    const normalizedEmail = masterEmail.toLowerCase().trim();
+    setAuthSession({ token, role: 'master', email: normalizedEmail });
+    try {
+      localStorage.setItem('atrios_master_email', normalizedEmail);
+      localStorage.setItem(
+        'atrios_last_user_identity',
+        JSON.stringify({
+          id: 'master',
+          email: normalizedEmail,
+          plan: 'master',
+          role: 'master',
+          name: 'Master Admin'
+        })
+      );
+    } catch {}
+    setCurrentUser(null);
+    currentUserRef.current = null;
+    setBudgets([]);
+    setShowWelcome(false);
+    setPassword('');
+    setMasterSetupConfirmPass('');
+    saveSession(null, 'master', activeTab, currencyCode);
+    setView('master');
+  };
+
+  const tryServerMasterAuth = async (cleanEmail: string, rawPassword: string) => {
+    const isSetupMode = Boolean(masterAuthStatus?.needsSetup && masterSetupConfirmPass.trim());
+    if (isSetupMode) {
+      if (rawPassword.trim().length < 4) {
+        return { handled: true, error: locale.startsWith('pt') ? 'A senha Master deve ter pelo menos 4 caracteres.' : 'Master password must be at least 4 characters.' };
+      }
+      if (rawPassword !== masterSetupConfirmPass) {
+        return { handled: true, error: locale.startsWith('pt') ? 'As senhas informadas não coincidem.' : 'Passwords do not match.' };
+      }
+      const setupRes = await fetch('/api/auth/master-setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password: rawPassword })
+      });
+      const setupData = await setupRes.json().catch(() => ({}));
+      if (setupRes.ok && setupData?.success && setupData?.token) {
+        setMasterAuthStatus({ needsSetup: false, hasEnvPasscode: false });
+        completeMasterSignIn(setupData.token, setupData.email || cleanEmail);
+        return { handled: true, success: true };
+      }
+      return { handled: true, error: setupData?.error || (locale.startsWith('pt') ? 'Não foi possível definir a senha Master.' : 'Unable to configure Master password.') };
+    }
+
+    const loginRes = await fetch('/api/auth/master-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail, password: rawPassword })
+    });
+    const loginData = await loginRes.json().catch(() => ({}));
+    if (loginRes.ok && loginData?.success && loginData?.token) {
+      completeMasterSignIn(loginData.token, loginData.email || cleanEmail);
+      return { handled: true, success: true };
+    }
+    if (loginRes.status === 409 && loginData?.needsSetup) {
+      setMasterAuthStatus({ needsSetup: true, hasEnvPasscode: false });
+      return {
+        handled: true,
+        needsSetup: true,
+        error: locale.startsWith('pt')
+          ? 'Primeiro acesso Master detetado. Confirme a senha no campo abaixo para ativar o Painel Master.'
+          : 'First Master access detected. Please confirm your password below to activate the Master Panel.'
+      };
+    }
+    return {
+      handled: MASTER_EMAILS.includes(cleanEmail),
+      status: loginRes.status,
+      error: loginData?.error || t.invalidCredentials
+    };
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isMasterAuthSubmitting) return;
     const cleanEmail = email.toLowerCase().trim();
     const cleanPass = password.trim();
 
-    if ((cleanEmail === 'atriossoftware@gmail.com' || cleanEmail === 'jeferson.goes36@gmail.com') && (cleanPass === 'izalivjeh' || password === 'izalivjeh')) {
-      saveSession(null, 'master', activeTab, currencyCode);
-      setView('master');
-      return;
+    if (MASTER_EMAILS.includes(cleanEmail) || (masterAuthStatus?.needsSetup && masterSetupConfirmPass.trim())) {
+      setIsMasterAuthSubmitting(true);
+      try {
+        const masterRes = await tryServerMasterAuth(cleanEmail, password);
+        if (masterRes.success) return;
+        if (masterRes.handled) {
+          alert(masterRes.error || t.invalidCredentials);
+          return;
+        }
+      } catch {
+        alert(locale.startsWith('pt') ? 'Erro de ligação ao validar acesso Master.' : 'Network error verifying Master access.');
+        return;
+      } finally {
+        setIsMasterAuthSubmitting(false);
+      }
     }
     
     // 1. Verificar se a conta existe no armazenamento local previamente
@@ -2451,7 +2606,7 @@ const App: React.FC = () => {
       // 3.1 Se o usuário existe localmente no dispositivo, validar a senha local
       if (localUser) {
         const localPass = (localUser.password || '').trim();
-        const passMatches = !localPass || localPass === cleanPass || localPass === password;
+        const passMatches = Boolean(localPass) && (localPass === cleanPass || localPass === password);
         if (passMatches) {
           console.log("[Auth Híbrido] Login autenticado com sucesso via armazenamento local seguro.");
           companyData = localUser;
@@ -2472,7 +2627,7 @@ const App: React.FC = () => {
         }
       }
 
-      // 3.3 Se o Supabase falhou apenas por senha nula mas a conta existe na nuvem
+      // 3.3 Se o Supabase falhou apenas por comparação de espaço na senha, validar explicitamente com senha não vazia
       if (!companyData && !loginError?.isFetchError && loginError?.code !== '429' && loginError?.status !== 402) {
         try {
           const { data: userByEmail } = await safeFetch<any>(supabase
@@ -2480,17 +2635,19 @@ const App: React.FC = () => {
             .select('*')
             .eq('email', cleanEmail)
             .single());
-          if (userByEmail && (!userByEmail.password || userByEmail.password === password || userByEmail.password === cleanPass)) {
+          if (userByEmail && Boolean(userByEmail.password) && (userByEmail.password === password || userByEmail.password === cleanPass)) {
             companyData = userByEmail;
-            companyData.password = password;
-            safeFetch(supabase.from('companies').update({ password }).eq('id', userByEmail.id)).catch(() => {});
           }
         } catch (e) {}
       }
     }
 
-    // 4. Se nem na nuvem, nem no local storage e nem no servidor híbrido as credenciais conferiram
+    // 4. Caso seja um email Master adicional configurado via variável de ambiente MASTER_EMAIL no servidor
     if (!companyData) {
+      try {
+        const extraMasterRes = await tryServerMasterAuth(cleanEmail, password);
+        if (extraMasterRes.success) return;
+      } catch {}
       alert(t.invalidCredentials);
       return;
     }
@@ -2615,13 +2772,23 @@ const App: React.FC = () => {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email) return;
+    const cleanEmail = email.toLowerCase().trim();
+
+    if (MASTER_EMAILS.includes(cleanEmail)) {
+      alert(
+        locale.startsWith('pt')
+          ? 'O acesso Master é gerido exclusivamente pelas definições de segurança do servidor (MASTER_PASSWORD).'
+          : 'Master access is managed exclusively via server security settings (MASTER_PASSWORD).'
+      );
+      return;
+    }
     
     try {
       // 1. Verificar se o e-mail existe na base de dados
       const { data: company, error } = await supabase
         .from('companies')
         .select('*')
-        .eq('email', email)
+        .eq('email', cleanEmail)
         .single();
         
       if (error || !company) {
@@ -3279,11 +3446,24 @@ const App: React.FC = () => {
     );
   };
 
-  if (view === 'master') {
+  if (view === 'master' && getAuthToken() && getAuthRole() === 'master') {
     return (
       <>
         <InAppPushBalloonContainer />
-        <MasterPanel onLogout={() => { saveSession(null); setView('landing'); }} locale={locale} />
+        <MasterPanel
+          onLogout={() => {
+            clearAuthSession();
+            try {
+              localStorage.removeItem('atrios_master_email');
+              localStorage.removeItem('atrios_last_user_identity');
+            } catch {}
+            setCurrentUser(null);
+            currentUserRef.current = null;
+            saveSession(null);
+            setView('landing');
+          }}
+          locale={locale}
+        />
       </>
     );
   }
@@ -3769,7 +3949,32 @@ const App: React.FC = () => {
                 </div>
                 <input type="password" required value={password} onChange={e => setPassword(e.target.value)} className="w-full px-4 py-2.5 sm:py-3 rounded-xl bg-slate-50 border border-slate-200 outline-none focus:border-slate-900 transition-all font-bold text-sm text-slate-800" placeholder="••••••••" />
               </div>
-              <button type="submit" className="w-full py-3 sm:py-3.5 bg-slate-900 text-white rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider hover:bg-slate-800 transition-all shadow-lg active:scale-95">{t.loginBtn}</button>
+              {masterAuthStatus?.needsSetup && MASTER_EMAILS.includes(email.toLowerCase().trim()) && (
+                <div className="space-y-2 p-3.5 rounded-2xl bg-amber-50 border border-amber-200">
+                  <p className="text-[11px] font-bold text-amber-900 leading-snug">
+                    {locale.startsWith('pt')
+                      ? 'Primeiro acesso Master: defina e confirme a sua senha de administrador para ativar o painel.'
+                      : 'First Master access: set and confirm your admin password to activate the panel.'}
+                  </p>
+                  <input
+                    type="password"
+                    required
+                    value={masterSetupConfirmPass}
+                    onChange={e => setMasterSetupConfirmPass(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl bg-white border border-amber-300 outline-none focus:border-slate-900 transition-all font-bold text-sm text-slate-800"
+                    placeholder={locale.startsWith('pt') ? 'Confirmar nova senha Master' : 'Confirm new Master password'}
+                  />
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={isMasterAuthSubmitting}
+                className="w-full py-3 sm:py-3.5 bg-slate-900 text-white rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider hover:bg-slate-800 transition-all shadow-lg active:scale-95 disabled:opacity-60"
+              >
+                {masterAuthStatus?.needsSetup && MASTER_EMAILS.includes(email.toLowerCase().trim())
+                  ? (locale.startsWith('pt') ? 'Definir Senha Master e Entrar' : 'Set Master Password & Sign In')
+                  : t.loginBtn}
+              </button>
             </form>
             <div className="text-center space-y-4 pt-1">
               <p className="text-slate-500 font-medium text-xs">{t.noAccount} <button onClick={() => setView('signup')} className="font-bold text-amber-600 hover:text-amber-700 underline decoration-2 underline-offset-4">{t.registerHere}</button></p>
@@ -4592,7 +4797,7 @@ const App: React.FC = () => {
                                           if (currentUser?.id) {
                                             fetch('/api/push/notify-user', {
                                               method: 'POST',
-                                              headers: { 'Content-Type': 'application/json' },
+                                              headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                                               body: JSON.stringify({
                                                 companyId: currentUser.id,
                                                 email: currentUser.email,

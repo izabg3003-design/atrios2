@@ -19,6 +19,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import webPush from "web-push";
 import fs from "fs";
+import crypto from "crypto";
 import { sendFcmNotification } from "./services/firebase-admin.js";
 import { translateText, normalizeLangCode } from "./services/geminiService.js";
 
@@ -1092,7 +1093,332 @@ async function startServer() {
     return res.status(400).json({ error: "companyId or email missing" });
   });
 
-  app.get("/api/user/last-seen", async (req, res) => {
+  const AUTH_TOKEN_SECRET = (process.env.AUTH_TOKEN_SECRET || crypto.randomBytes(32).toString("hex")).trim();
+  const AUTH_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+  const MASTER_AUTH_FILE = path.join(process.cwd(), "master_auth.json");
+  const DEFAULT_MASTER_EMAILS = [
+    "jeferson.goes36@gmail.com",
+    "atriossoftware@gmail.com",
+    "izarellebraga@gmail.com"
+  ];
+
+  const getAllowedMasterEmails = (): Set<string> => {
+    const allowed = new Set<string>(DEFAULT_MASTER_EMAILS);
+    const rawEnv = (process.env.MASTER_EMAIL || "").trim();
+    if (rawEnv) {
+      rawEnv
+        .split(/[\s,;]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+        .forEach((email) => allowed.add(email));
+    }
+    return allowed;
+  };
+
+  interface MasterAuthRecord {
+    passwordHash: string;
+    claimedByEmail?: string;
+    updatedAt?: string;
+  }
+
+  const readMasterAuthFile = (): MasterAuthRecord | null => {
+    try {
+      if (!fs.existsSync(MASTER_AUTH_FILE)) return null;
+      const parsed = JSON.parse(fs.readFileSync(MASTER_AUTH_FILE, "utf8"));
+      if (parsed && typeof parsed.passwordHash === "string" && parsed.passwordHash.startsWith("scrypt:")) {
+        return parsed as MasterAuthRecord;
+      }
+    } catch (e) {
+      console.warn("[Auth] Could not read master_auth.json:", e);
+    }
+    return null;
+  };
+
+  const hasMasterAuthHash = (): boolean => Boolean(readMasterAuthFile());
+
+  const hashMasterPassword = (password: string): string => {
+    const salt = crypto.randomBytes(16).toString("hex");
+    const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+    return `scrypt:${salt}:${derived}`;
+  };
+
+  const verifyScryptHash = (password: string, storedHash: string): boolean => {
+    try {
+      const parts = storedHash.split(":");
+      if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+      const [, salt, hexDigest] = parts;
+      const expectedBuf = Buffer.from(hexDigest, "hex");
+      const actualBuf = crypto.scryptSync(password, salt, expectedBuf.length);
+      return expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+    } catch {
+      return false;
+    }
+  };
+
+  const verifyConstantTime = (a: string, b: string): boolean => {
+    const hashA = crypto.createHash("sha256").update(a, "utf8").digest();
+    const hashB = crypto.createHash("sha256").update(b, "utf8").digest();
+    return crypto.timingSafeEqual(hashA, hashB);
+  };
+
+  const verifyMasterPassword = (candidatePassword: string): boolean => {
+    const envPass = (process.env.MASTER_PASSWORD || "").trim();
+    if (envPass) {
+      return (
+        verifyConstantTime(candidatePassword, envPass) ||
+        verifyConstantTime(candidatePassword.trim(), envPass)
+      );
+    }
+    const record = readMasterAuthFile();
+    if (!record) return false;
+    return (
+      verifyScryptHash(candidatePassword, record.passwordHash) ||
+      verifyScryptHash(candidatePassword.trim(), record.passwordHash)
+    );
+  };
+
+  interface AuthTokenPayload {
+    role: "master" | "user";
+    email?: string;
+    companyId?: string;
+    iat: number;
+    exp: number;
+  }
+
+  const createAuthToken = (claims: { role: "master" | "user"; email?: string; companyId?: string }): string => {
+    const now = Date.now();
+    const payload: AuthTokenPayload = {
+      ...claims,
+      iat: now,
+      exp: now + AUTH_TOKEN_TTL_MS
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    const sig = crypto.createHmac("sha256", AUTH_TOKEN_SECRET).update(encoded).digest("base64url");
+    return `${encoded}.${sig}`;
+  };
+
+  const verifyAuthToken = (token: string): AuthTokenPayload | null => {
+    try {
+      const parts = token.split(".");
+      if (parts.length !== 2) return null;
+      const [encoded, sig] = parts;
+      const expectedSig = crypto.createHmac("sha256", AUTH_TOKEN_SECRET).update(encoded).digest("base64url");
+      const sigBuf = Buffer.from(sig, "utf8");
+      const expectedBuf = Buffer.from(expectedSig, "utf8");
+      if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+        return null;
+      }
+      const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as AuthTokenPayload;
+      if (!payload || typeof payload.exp !== "number" || payload.exp <= Date.now()) {
+        return null;
+      }
+      if (payload.role !== "master" && payload.role !== "user") {
+        return null;
+      }
+      return payload;
+    } catch {
+      return null;
+    }
+  };
+
+  const extractBearerToken = (req: express.Request): string | null => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || typeof authHeader !== "string") return null;
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    return match ? match[1].trim() : null;
+  };
+
+  const requireMasterAuth = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const token = extractBearerToken(req);
+    if (!token) {
+      return res.status(401).json({ success: false, error: "Authentication required" });
+    }
+    const payload = verifyAuthToken(token);
+    if (!payload) {
+      return res.status(401).json({ success: false, error: "Invalid or expired session token" });
+    }
+    if (payload.role !== "master") {
+      return res.status(403).json({ success: false, error: "Master privileges required" });
+    }
+    (req as any).auth = payload;
+    next();
+  };
+
+  app.get("/api/auth/master-status", (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    const hasEnvPasscode = Boolean((process.env.MASTER_PASSWORD || "").trim());
+    const needsSetup = !hasEnvPasscode && !hasMasterAuthHash();
+    return res.json({
+      success: true,
+      needsSetup,
+      hasEnvPasscode
+    });
+  });
+
+  app.post("/api/auth/master-setup", (req, res) => {
+    try {
+      const hasEnvPasscode = Boolean((process.env.MASTER_PASSWORD || "").trim());
+      if (hasEnvPasscode) {
+        return res.status(409).json({
+          success: false,
+          error: "Senha Master já configurada nas variáveis de ambiente do servidor."
+        });
+      }
+      if (hasMasterAuthHash()) {
+        return res.status(409).json({
+          success: false,
+          error: "A senha Master já foi definida. Utilize o login normal."
+        });
+      }
+
+      const cleanEmail = typeof req.body?.email === "string" ? req.body.email.toLowerCase().trim() : "";
+      const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
+
+      if (!cleanEmail || !getAllowedMasterEmails().has(cleanEmail)) {
+        return res.status(403).json({
+          success: false,
+          error: "Este email não tem permissão para configurar o acesso Master."
+        });
+      }
+      if (rawPassword.trim().length < 4) {
+        return res.status(400).json({
+          success: false,
+          error: "A senha Master deve ter pelo menos 4 caracteres."
+        });
+      }
+
+      const record: MasterAuthRecord = {
+        passwordHash: hashMasterPassword(rawPassword.trim()),
+        claimedByEmail: cleanEmail,
+        updatedAt: new Date().toISOString()
+      };
+
+      try {
+        fs.writeFileSync(MASTER_AUTH_FILE, JSON.stringify(record, null, 2), {
+          encoding: "utf8",
+          flag: "wx",
+          mode: 0o600
+        });
+      } catch (writeErr: any) {
+        if (writeErr?.code === "EEXIST") {
+          return res.status(409).json({
+            success: false,
+            error: "A senha Master já foi definida. Utilize o login normal."
+          });
+        }
+        throw writeErr;
+      }
+
+      const token = createAuthToken({ role: "master", email: cleanEmail });
+      console.log(`[Auth] Master password claimed successfully by ${cleanEmail}`);
+      return res.json({
+        success: true,
+        token,
+        role: "master",
+        email: cleanEmail
+      });
+    } catch (err: any) {
+      console.error("[Auth] master-setup error:", err);
+      return res.status(500).json({ success: false, error: "Erro ao configurar senha Master." });
+    }
+  });
+
+  app.post("/api/auth/master-login", (req, res) => {
+    try {
+      const cleanEmail = typeof req.body?.email === "string" ? req.body.email.toLowerCase().trim() : "";
+      const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
+
+      if (!cleanEmail || !rawPassword) {
+        return res.status(400).json({
+          success: false,
+          error: "Email e senha são obrigatórios."
+        });
+      }
+
+      if (!getAllowedMasterEmails().has(cleanEmail)) {
+        return res.status(401).json({
+          success: false,
+          error: "Credenciais inválidas."
+        });
+      }
+
+      const hasEnvPasscode = Boolean((process.env.MASTER_PASSWORD || "").trim());
+      if (!hasEnvPasscode && !hasMasterAuthHash()) {
+        return res.status(409).json({
+          success: false,
+          needsSetup: true,
+          error: "Senha Master ainda não configurada. Defina uma senha para ativar o painel."
+        });
+      }
+
+      if (!verifyMasterPassword(rawPassword)) {
+        return res.status(401).json({
+          success: false,
+          error: "Credenciais inválidas."
+        });
+      }
+
+      const token = createAuthToken({ role: "master", email: cleanEmail });
+      console.log(`[Auth] Master login granted for ${cleanEmail}`);
+      return res.json({
+        success: true,
+        token,
+        role: "master",
+        email: cleanEmail
+      });
+    } catch (err: any) {
+      console.error("[Auth] master-login error:", err);
+      return res.status(500).json({ success: false, error: "Erro interno na autenticação Master." });
+    }
+  });
+
+  app.post("/api/auth/change-password", requireMasterAuth, async (req, res) => {
+    try {
+      const companyId = typeof req.body?.companyId === "string" ? req.body.companyId.trim() : "";
+      const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+
+      if (!companyId || !newPassword.trim()) {
+        return res.status(400).json({
+          success: false,
+          error: "companyId e newPassword são obrigatórios."
+        });
+      }
+
+      let supabaseErrorMessage: string | null = null;
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        const { error } = await supabase
+          .from("companies")
+          .update({ password: newPassword })
+          .eq("id", companyId);
+        if (error) {
+          supabaseErrorMessage = error.message;
+          console.warn("[Auth] Failed updating company password in Supabase:", error.message);
+        }
+      }
+
+      const hybridCompanies = getHybridCompanies();
+      const idx = hybridCompanies.findIndex((c) => String(c.id) === companyId);
+      if (idx > -1) {
+        hybridCompanies[idx] = {
+          ...hybridCompanies[idx],
+          password: newPassword,
+          updatedAt: new Date().toISOString()
+        };
+        saveHybridCompanies(hybridCompanies);
+      }
+
+      if (supabaseErrorMessage && idx === -1) {
+        return res.status(500).json({ success: false, error: supabaseErrorMessage });
+      }
+
+      return res.json({ success: true });
+    } catch (err: any) {
+      console.error("[Auth] change-password error:", err);
+      return res.status(500).json({ success: false, error: err?.message || "Erro ao alterar senha." });
+    }
+  });
+
+  app.get("/api/user/last-seen", requireMasterAuth, async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
     await mergeCloudPresenceRows();
     const snapshot: Record<string, string> = {};
@@ -1200,12 +1526,20 @@ async function startServer() {
       const found = companies.find(c => String(c.email).toLowerCase().trim() === email);
 
       if (found) {
-        // Verificar se a senha confere ou se estava sem senha registrada
-        const passMatches = !found.password || found.password === password;
+        const storedPass = found.password ? String(found.password) : "";
+        const passMatches = Boolean(storedPass) && (storedPass === password || storedPass.trim() === password);
         if (passMatches) {
+          const safeCompany = { ...found };
+          delete safeCompany.password;
+          const token = createAuthToken({
+            role: "user",
+            companyId: String(found.id),
+            email: String(found.email || email).toLowerCase().trim()
+          });
           return res.json({ 
             success: true, 
-            company: found, 
+            company: safeCompany, 
+            token,
             source: "hybrid_server" 
           });
         }
@@ -1219,7 +1553,7 @@ async function startServer() {
   });
 
   // Lista de empresas do servidor híbrido (para sincronização)
-  app.get("/api/hybrid/companies", (req, res) => {
+  app.get("/api/hybrid/companies", requireMasterAuth, (req, res) => {
     try {
       const companies = getHybridCompanies();
       return res.json({ success: true, companies, count: companies.length });
@@ -1229,7 +1563,7 @@ async function startServer() {
   });
 
   // Status de saúde do modo híbrido
-  app.get("/api/hybrid/status", async (req, res) => {
+  app.get("/api/hybrid/status", requireMasterAuth, async (req, res) => {
     let supabaseStatus = "operational";
     let supabaseError: any = null;
 
@@ -1626,7 +1960,7 @@ async function startServer() {
     }
   });
 
-  app.delete("/api/intro-banners/:id", async (req, res) => {
+  app.delete("/api/intro-banners/:id", requireMasterAuth, async (req, res) => {
     try {
       const bannerId = req.params.id;
       if (!bannerId) {
@@ -2203,6 +2537,7 @@ async function startServer() {
 
     let uniqueWebSubs = dedupeWebSubs(currentSubs.web);
 
+    const allowedMasterSet = getAllowedMasterEmails();
     const isMasterSub = (sub: any) => {
       if (!sub) return false;
       const cId = String(sub.companyId || sub.company_id || sub.companyid || '').toLowerCase().trim();
@@ -2211,10 +2546,11 @@ async function startServer() {
       const role = String(sub.role || '').toLowerCase().trim();
 
       return cId === 'master' || plan === 'master' || role === 'master' ||
+             (email && allowedMasterSet.has(email)) ||
              cId.includes('izarellebraga') || email.includes('izarellebraga') ||
              cId.includes('jeferson') || email.includes('jeferson') ||
              cId.includes('atriossoftware') || email.includes('atriossoftware') ||
-             email.includes('atriosbuild') || email.includes('jeferson.goes36@gmail.com') || email.includes('izalivjeh') ||
+             email.includes('atriosbuild') ||
              cId === 'fse8ge362';
     };
 
@@ -2538,7 +2874,7 @@ async function startServer() {
   };
 
   // 3. Enviar notificação push em transmissão geral (mesmo com app fechado)
-  app.post("/api/push/send-broadcast", async (req, res) => {
+  app.post("/api/push/send-broadcast", requireMasterAuth, async (req, res) => {
     const { title, body, targetAudience, url, sourceLang, skipTranslation } = req.body;
     if (!title || !body) {
       return res.status(400).json({ error: "Missing required fields: title and body" });
@@ -2560,7 +2896,7 @@ async function startServer() {
   });
 
   // 3.1 Notificação geral para todos (Master, Usuários e Clientes)
-  app.post("/api/push/notify-all", async (req, res) => {
+  app.post("/api/push/notify-all", requireMasterAuth, async (req, res) => {
     const { title, body, url, sourceLang, skipTranslation } = req.body;
     if (!title || !body) {
       return res.status(400).json({ error: "Missing required fields: title and body" });
@@ -2686,7 +3022,7 @@ async function startServer() {
   });
 
   // 3.5. Limpar tokens antigos ou reiniciar tabela push_subscriptions
-  app.post("/api/push/cleanup", async (req, res) => {
+  app.post("/api/push/cleanup", requireMasterAuth, async (req, res) => {
     const { all } = req.body;
     try {
       if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -2768,7 +3104,7 @@ async function startServer() {
   });
 
   // 3.7. Disparar Atualização Remota Forçada a partir do Master (OTA)
-  app.post("/api/admin/force-update", async (req, res) => {
+  app.post("/api/admin/force-update", requireMasterAuth, async (req, res) => {
     try {
       const { customMessage } = req.body || {};
       const current = getAppVersionData();
@@ -2838,7 +3174,7 @@ async function startServer() {
   });
 
   // 4. Obter lista de agendamentos
-  app.get("/api/push/scheduled", (req, res) => {
+  app.get("/api/push/scheduled", requireMasterAuth, (req, res) => {
     const schedFile = path.join(process.cwd(), "scheduled_push.json");
     let scheduledList: any[] = [];
     if (fs.existsSync(schedFile)) {
@@ -2852,7 +3188,7 @@ async function startServer() {
   });
 
   // 5. Agendar uma nova notificação push
-  app.post("/api/push/schedule", (req, res) => {
+  app.post("/api/push/schedule", requireMasterAuth, (req, res) => {
     const { title, body, targetAudience, scheduledTime, sourceLang } = req.body;
     if (!title || !body || !scheduledTime) {
       return res.status(400).json({ error: "Missing required fields: title, body, or scheduledTime" });
@@ -2891,7 +3227,7 @@ async function startServer() {
   });
 
   // 6. Cancelar/Eliminar um agendamento
-  app.delete("/api/push/scheduled/:id", (req, res) => {
+  app.delete("/api/push/scheduled/:id", requireMasterAuth, (req, res) => {
     const { id } = req.params;
     const schedFile = path.join(process.cwd(), "scheduled_push.json");
     let scheduledList: any[] = [];

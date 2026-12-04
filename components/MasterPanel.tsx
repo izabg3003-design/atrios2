@@ -127,7 +127,11 @@ import { MasterIntroBannersSettings } from './MasterIntroBannersSettings';
 import { MasterBackupManager } from './MasterBackupManager';
 import { MasterAppUpdateManager } from './MasterAppUpdateManager';
 import { registerPushSubscription, triggerInAppPush, triggerPushNotificationSubmit } from '../services/pushService';
-import { getAuthHeaders } from '../services/authSession';
+import { getAuthHeaders, getAuthEmail } from '../services/authSession';
+
+const MASTER_PANEL_EMAILS = ['atriossoftware@gmail.com', 'jeferson.goes36@gmail.com', 'izarellebraga@gmail.com'];
+const isMasterPanelEmail = (email?: string | null): boolean =>
+  Boolean(email && MASTER_PANEL_EMAILS.includes(String(email).toLowerCase().trim()));
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -144,12 +148,22 @@ function urlBase64ToUint8Array(base64String: string) {
   return outputArray;
 }
 
+const getActiveMasterEmail = (): string => {
+  const fromAuth = getAuthEmail();
+  if (fromAuth) return fromAuth;
+  try {
+    const stored = localStorage.getItem('atrios_master_email');
+    if (stored && stored.trim()) return stored.trim().toLowerCase();
+  } catch {}
+  return 'jeferson.goes36@gmail.com';
+};
+
 const registerMasterPushSubscription = async (locale?: string) => {
   return await registerPushSubscription({
     companyId: 'master',
     plan: 'master',
     role: 'master',
-    email: 'izarellebraga@gmail.com',
+    email: getActiveMasterEmail(),
     name: 'Master Admin',
     locale
   });
@@ -464,14 +478,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale }) => {
     const { data: cloudCompanies, error: companiesError } = await safeFetch<Company[]>(supabase
       .from('companies')
       .select('*')
-      .not('email', 'in', '("atriossoftware@gmail.com", "jeferson.goes36@gmail.com")'));
+      .not('email', 'in', '("atriossoftware@gmail.com", "jeferson.goes36@gmail.com", "izarellebraga@gmail.com")'));
     
     if (companiesError) {
       console.warn("MasterPanel: Falha ao buscar empresas (Cloud). Usando cache local.", companiesError.message);
     }
     
-    const masterEmails = ['atriossoftware@gmail.com', 'jeferson.goes36@gmail.com'];
-    const localCompanies = getStoredCompanies().filter(c => !masterEmails.includes(c.email));
+    const localCompanies = getStoredCompanies().filter(c => !isMasterPanelEmail(c.email));
     const localMap = new Map(localCompanies.map(c => [c.id, c]));
 
     let rawCompanies: Company[] = [];
@@ -999,7 +1012,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale }) => {
           const raw = payload['new'] || payload['old'];
           if (!raw) return;
           const updatedCompany = mapCompanyFromSupabase(raw);
-          if (!updatedCompany || ['atriossoftware@gmail.com', 'jeferson.goes36@gmail.com'].includes(updatedCompany.email)) return;
+          if (!updatedCompany || isMasterPanelEmail(updatedCompany.email)) return;
           
           const companies = getStoredCompanies();
           let changed = false;
@@ -1095,8 +1108,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale }) => {
           
           if (changed) {
             safeSetItem('atrios_companies', JSON.stringify(companies));
-            const masterEmails = ['atriossoftware@gmail.com', 'jeferson.goes36@gmail.com'];
-            const filtered = companies.filter(c => !masterEmails.includes(c.email));
+            const filtered = companies.filter(c => !isMasterPanelEmail(c.email));
             setCompanies(prevCompanies => {
               return filtered.map(c => {
                 const prev = prevCompanies.find(p => p.id === c.id);
@@ -1438,7 +1450,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale }) => {
     const now = Date.now();
     const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
     return companies.filter(c => {
-      if (['atriossoftware@gmail.com', 'jeferson.goes36@gmail.com'].includes(c.email)) return false;
+      if (isMasterPanelEmail(c.email)) return false;
       if (!c.createdAt) return false;
       const createdTime = new Date(c.createdAt).getTime();
       return !isNaN(createdTime) && createdTime >= sevenDaysAgo;
