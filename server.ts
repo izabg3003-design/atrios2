@@ -2686,11 +2686,13 @@ async function startServer() {
         }
       });
 
-      const CORE_APP_LANGS = ['en', 'es', 'fr', 'it', 'ru', 'hi', 'bn'];
+      const CORE_APP_LANGS = sourceLang === 'auto'
+        ? ['pt', 'en', 'es', 'fr', 'it', 'ru', 'hi', 'bn']
+        : ['en', 'es', 'fr', 'it', 'ru', 'hi', 'bn'];
       const fallbackSet = new Set<string>();
       if (sourceCode === 'pt' || sourceLang === 'auto') {
         CORE_APP_LANGS.forEach((langCode) => {
-          if (langCode !== sourceCode && !prioritySet.has(langCode)) {
+          if ((sourceLang === 'auto' || langCode !== sourceCode) && !prioritySet.has(langCode)) {
             fallbackSet.add(langCode);
           }
         });
@@ -2724,8 +2726,8 @@ async function startServer() {
     });
 
     // Serializar mapa compacto de traduções para permitir resolução offline direta (0ms) no Service Worker
-    // com limite em bytes UTF-8 para respeitar o teto de 4KB do FCM/WebPush mesmo com alfabetos cirílico/devanágari/bengali.
-    const serializeTranslationsFor = (excludeSourcePt: boolean): string => {
+    // Omitindo o idioma de origem quando já é 'pt' para caber todos os idiomas do app dentro dos tetos de payload (WebPush / FCM).
+    const serializeTranslationsFor = (excludeSourcePt: boolean, maxUtf8Bytes: number): string => {
       try {
         const filteredEntries: Record<string, { title: string; body: string }> = {};
         const orderedKeys = [
@@ -2737,7 +2739,7 @@ async function startServer() {
           if (!v) continue;
           if (excludeSourcePt && (k === 'pt' || k === 'pt-PT')) continue;
           const candidate = JSON.stringify({ ...filteredEntries, [k]: v });
-          if (Buffer.byteLength(candidate, 'utf8') <= 2000) {
+          if (Buffer.byteLength(candidate, 'utf8') <= maxUtf8Bytes) {
             filteredEntries[k] = v;
           }
         }
@@ -2746,8 +2748,9 @@ async function startServer() {
         return '';
       }
     };
-    const serializedTranslations = serializeTranslationsFor(false);
-    const serializedTranslationsNonPt = serializeTranslationsFor(true);
+    const omitRedundantPt = sourceLang !== 'auto' && sourceCode === 'pt';
+    const serializedWebTranslations = serializeTranslationsFor(omitRedundantPt, 3000);
+    const serializedFcmTranslations = serializeTranslationsFor(omitRedundantPt, 2500);
 
     console.log(`[PWA Push Dispatch] Alvo '${targetAudience}': ${filteredWeb.length} WebPush e ${filteredFcm.length} FCM destinatários | Idiomas: ${Object.keys(translationsMap).join(', ')}.`);
 
@@ -2758,7 +2761,7 @@ async function startServer() {
       let cachedPayload = webPayloadCache.get(langCode);
       if (!cachedPayload) {
         const loc = getLocalizedForSub(sub);
-        const transPayloadStr = !langCode.startsWith('pt') ? serializedTranslationsNonPt : serializedTranslations;
+        const transPayloadStr = serializedWebTranslations;
         cachedPayload = JSON.stringify({
           title: loc.title,
           body: loc.body,
@@ -2838,7 +2841,7 @@ async function startServer() {
               const loc = skipTranslation
                 ? { title, body }
                 : (translationsMap[langCode] || { title, body });
-              const transPayloadStr = !langCode.startsWith('pt') ? serializedTranslationsNonPt : serializedTranslations;
+              const transPayloadStr = serializedFcmTranslations;
               const fcmDataPayload: Record<string, any> = {
                 ...normalizedExtraData,
                 sourceLang,

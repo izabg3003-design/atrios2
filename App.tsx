@@ -2743,7 +2743,11 @@ const App: React.FC = () => {
     ) {
       const accountLocale = company.lastLocale as Locale;
       localeRef.current = accountLocale;
-      try { localStorage.setItem('atrios_locale', accountLocale); } catch {}
+      try {
+        localStorage.setItem('atrios_locale', accountLocale);
+        window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: accountLocale } }));
+      } catch {}
+      void persistSwDeviceLocale(accountLocale);
       setLocale(accountLocale);
     }
 

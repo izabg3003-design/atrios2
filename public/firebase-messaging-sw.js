@@ -1,6 +1,6 @@
-// Service Worker Unificado para Átrios App (v1.3.10)
+// Service Worker Unificado para Átrios App (v1.3.11)
 // Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
-const SW_VERSION = '1.3.10';
+const SW_VERSION = '1.3.11';
 
 const TAG_DEDUP_WINDOW_MS = 60000;
 const CONTENT_DEDUP_WINDOW_MS = 2500;
