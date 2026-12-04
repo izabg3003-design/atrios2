@@ -163,7 +163,10 @@ async function enrichMissingSubscriptionLocales(subs: any[]) {
   }
 
   const candidateSubs = subs.filter(
-    s => s && ((s.companyId && s.companyId !== 'guest' && s.companyId !== 'master') || s.email)
+    s =>
+      s &&
+      String(s.companyId || '').toLowerCase() !== 'master' &&
+      ((s.companyId && s.companyId !== 'guest') || s.email)
   );
   if (candidateSubs.length === 0) return;
 
@@ -217,14 +220,12 @@ async function enrichMissingSubscriptionLocales(subs: any[]) {
       if (!companyEntry?.locale) return;
 
       const currentLoc = String(sub.locale || '').trim();
-      const subUpdatedMs = new Date(sub?.updatedAt || sub?.createdAt || 0).getTime() || 0;
 
-      // Apply company's saved locale when subscription locale is missing, defaulted to PT while company chose another language,
-      // or when the company record was updated more recently than the subscription.
+      // Only fill missing locale or upgrade a legacy default PT locale when company explicitly chose another language;
+      // never overwrite an explicit non-PT device subscription locale with PT from another device's login.
       if (
         !currentLoc ||
-        (currentLoc.toLowerCase().startsWith('pt') && !companyEntry.locale.toLowerCase().startsWith('pt')) ||
-        (companyEntry.updatedMs > subUpdatedMs && companyEntry.locale !== currentLoc)
+        (currentLoc.toLowerCase().startsWith('pt') && !companyEntry.locale.toLowerCase().startsWith('pt'))
       ) {
         sub.locale = companyEntry.locale;
       }
@@ -2307,10 +2308,24 @@ async function startServer() {
     // Sempre consultar o Supabase ao trocar idioma para garantir que tokens/endpoints em nuvem também sejam atualizados
     const currentSubs = await fetchSubscriptionsFromSupabase(true);
 
+    const cleanEndpoint = typeof endpoint === 'string' ? endpoint.trim() : '';
+    const cleanToken = typeof token === 'string' ? token.trim() : '';
+    const hasDeviceIdentifier = Boolean(cleanEndpoint || cleanToken);
+
     const matchesSub = (sub: any, kind: 'web' | 'fcm') => {
       if (!sub) return false;
-      if (kind === 'web' && endpoint && sub.subscription?.endpoint === endpoint) return true;
-      if (kind === 'fcm' && token && sub.token === token) return true;
+      // Quando o dispositivo envia o seu endpoint/token, atualizar EXCLUSIVAMENTE esse dispositivo
+      // para evitar que um login em outro navegador/dispositivo (especialmente Master) sobrescreva o idioma de outros aparelhos.
+      if (hasDeviceIdentifier) {
+        if (kind === 'web') {
+          return Boolean(cleanEndpoint && sub.subscription?.endpoint === cleanEndpoint);
+        }
+        return Boolean(cleanToken && sub.token === cleanToken);
+      }
+      // Nunca fazer atualização em massa de todos os dispositivos 'master' sem identificador de dispositivo
+      if (cleanCompanyLower === 'master') {
+        return false;
+      }
       if (
         cleanCompanyLower &&
         cleanCompanyLower !== 'guest' &&
@@ -2370,7 +2385,7 @@ async function startServer() {
     cachedPushSubs = { web: webList, fcm: fcmList };
     lastSubCacheTime = Date.now();
 
-    // Atualizar também companies.lastLocale no Supabase caso seja uma conta autenticada
+    // Atualizar também companies.lastLocale no Supabase caso seja uma conta empresarial autenticada (nunca Master/Guest)
     const dbSyncTasks: Promise<any>[] = toSync.map((rec) =>
       saveSubscriptionToSupabase(
         {
@@ -2390,8 +2405,8 @@ async function startServer() {
       ).catch(() => {})
     );
 
-    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
-      if (cleanCompanyId && cleanCompanyLower !== 'guest' && cleanCompanyLower !== 'master') {
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY && cleanCompanyLower !== 'master' && cleanCompanyLower !== 'guest') {
+      if (cleanCompanyId) {
         dbSyncTasks.push(
           Promise.resolve(supabase.from("companies").update({ lastLocale: cleanLocale }).eq("id", cleanCompanyId)).catch(() => {})
         );
@@ -2660,19 +2675,33 @@ async function startServer() {
     const translationsMap: Record<string, { title: string; body: string }> = {
       [sourceCode]: { title, body }
     };
+    const priorityLangCodes: string[] = [];
 
     if (!skipTranslation) {
-      const targetLangCodes = new Set<string>();
+      const prioritySet = new Set<string>();
       [...filteredWeb, ...filteredFcm].forEach((sub) => {
         const langCode = normalizePushTargetLocale(sub?.locale);
         if (sourceLang === 'auto' || langCode !== sourceCode) {
-          targetLangCodes.add(langCode);
+          prioritySet.add(langCode);
         }
       });
 
-      if (targetLangCodes.size > 0) {
-        await Promise.all(
-          Array.from(targetLangCodes).map(async (langCode) => {
+      const CORE_APP_LANGS = ['en', 'es', 'fr', 'it', 'ru', 'hi', 'bn'];
+      const fallbackSet = new Set<string>();
+      if (sourceCode === 'pt' || sourceLang === 'auto') {
+        CORE_APP_LANGS.forEach((langCode) => {
+          if (langCode !== sourceCode && !prioritySet.has(langCode)) {
+            fallbackSet.add(langCode);
+          }
+        });
+      }
+
+      priorityLangCodes.push(...Array.from(prioritySet));
+      const allTargetLangs = [...priorityLangCodes, ...Array.from(fallbackSet)];
+
+      if (allTargetLangs.length > 0) {
+        await Promise.allSettled(
+          allTargetLangs.map(async (langCode) => {
             const translated = await translatePushContent(title, body, langCode, sourceLang);
             translationsMap[langCode] = translated;
           })
@@ -2694,14 +2723,21 @@ async function startServer() {
       translations: translationsMap
     });
 
-    // Serializar mapa compacto de traduções para permitir resolução offline direta no Service Worker caso o aparelho esteja em outro idioma
+    // Serializar mapa compacto de traduções para permitir resolução offline direta (0ms) no Service Worker
+    // com limite em bytes UTF-8 para respeitar o teto de 4KB do FCM/WebPush mesmo com alfabetos cirílico/devanágari/bengali.
     const serializeTranslationsFor = (excludeSourcePt: boolean): string => {
       try {
         const filteredEntries: Record<string, { title: string; body: string }> = {};
-        for (const [k, v] of Object.entries(translationsMap)) {
+        const orderedKeys = [
+          ...priorityLangCodes,
+          ...Object.keys(translationsMap).filter((k) => !priorityLangCodes.includes(k))
+        ];
+        for (const k of orderedKeys) {
+          const v = translationsMap[k];
+          if (!v) continue;
           if (excludeSourcePt && (k === 'pt' || k === 'pt-PT')) continue;
           const candidate = JSON.stringify({ ...filteredEntries, [k]: v });
-          if (candidate.length <= 2200) {
+          if (Buffer.byteLength(candidate, 'utf8') <= 2000) {
             filteredEntries[k] = v;
           }
         }

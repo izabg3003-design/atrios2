@@ -121,6 +121,7 @@ import {
 } from '../services/storage';
 import { supabase, testTableAccess, safeFetch, syncToCloud } from '../services/supabase';
 import { Locale, translations } from '../translations';
+import { LOCALE_OPTIONS } from './landingExtendedTranslations';
 import { translateMessage, translateChatMessageCached, getCachedChatTranslation, normalizeChatLang } from '../services/gemini';
 import { MasterHeroVideoSettings } from './MasterHeroVideoSettings';
 import { MasterIntroBannersSettings } from './MasterIntroBannersSettings';
@@ -172,9 +173,10 @@ const registerMasterPushSubscription = async (locale?: string) => {
 interface MasterPanelProps {
   onLogout: () => void;
   locale: Locale;
+  onLocaleChange?: (locale: Locale) => void;
 }
 
-const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale }) => {
+const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleChange }) => {
   const t = translations[locale];
   const [isSyncing, setIsSyncing] = useState(false);
   const [activeTab, setActiveTab] = useState<'home' | 'users' | 'notifications' | 'messages' | 'coupons' | 'store' | 'products' | 'push' | 'jobs' | 'hero_video' | 'banners' | 'client_requests' | 'backup' | 'app_update'>('home');
@@ -2951,6 +2953,24 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale }) => {
                 )}
               </button>
             ))}
+
+            {onLocaleChange && (
+              <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 shrink-0">
+                <Globe size={14} className="text-amber-400 shrink-0" />
+                <select
+                  value={locale}
+                  onChange={(e) => onLocaleChange(e.target.value as Locale)}
+                  aria-label="Language"
+                  className="bg-transparent text-xs font-black text-white uppercase outline-none cursor-pointer"
+                >
+                  {LOCALE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-slate-900 text-white">
+                      {opt.flag} {opt.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <button onClick={onLogout} className="px-5 py-2.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-xl transition-all font-black text-xs uppercase flex items-center gap-2 cursor-pointer shadow-sm">
               <LogOut size={15} /> {t.logout}

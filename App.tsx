@@ -333,6 +333,12 @@ const App: React.FC = () => {
 
   const handleUserSelectLocale = (nextLocale: Locale) => {
     hasManualLocaleRef.current = true;
+    localeRef.current = nextLocale;
+    try {
+      localStorage.setItem('atrios_locale', nextLocale);
+      window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: nextLocale } }));
+    } catch {}
+    void persistSwDeviceLocale(nextLocale);
     setLocale(nextLocale);
   };
 
@@ -3463,6 +3469,7 @@ const App: React.FC = () => {
             setView('landing');
           }}
           locale={locale}
+          onLocaleChange={handleUserSelectLocale}
         />
       </>
     );

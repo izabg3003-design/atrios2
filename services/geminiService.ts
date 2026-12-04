@@ -340,10 +340,15 @@ Rules:
 3. Preserve numbers, measurements, dates, currencies, and technical construction terminology accurately (e.g., drywall, concrete, scaffolding, circuit breaker, plomberie, maçonnerie, etc.).
 4. Use natural, clear phrasing suitable for text-to-speech audio playback.`;
 
-        const response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: prompt
-        });
+        const response = await Promise.race([
+          ai.models.generateContent({
+            model: 'gemini-2.5-flash',
+            contents: prompt
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Gemini translation timeout after 1800ms')), 1800)
+          )
+        ]);
 
         const candidateText = response.text ? response.text.trim() : '';
         if (candidateText) {
@@ -358,10 +363,21 @@ Rules:
         }
       } catch (err: any) {
         const errMsg = err?.message || String(err);
-        const isQuotaError = errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("prepayment credits") || errMsg.includes("404") || errMsg.includes("NOT_FOUND");
+        const upperErr = errMsg.toUpperCase();
+        const isQuotaError =
+          errMsg.includes("402") ||
+          errMsg.includes("401") ||
+          errMsg.includes("403") ||
+          errMsg.includes("429") ||
+          errMsg.includes("404") ||
+          upperErr.includes("RESOURCE_EXHAUSTED") ||
+          upperErr.includes("PREPAYMENT CREDITS") ||
+          upperErr.includes("API_KEY_INVALID") ||
+          upperErr.includes("PERMISSION_DENIED") ||
+          upperErr.includes("NOT_FOUND");
         
         if (isQuotaError) {
-          geminiQuotaExhaustedUntil = Date.now() + 15 * 60 * 1000;
+          geminiQuotaExhaustedUntil = Date.now() + 60 * 60 * 1000;
         }
       }
     }

@@ -1,6 +1,6 @@
-// Service Worker Unificado para Átrios App (v1.3.9)
+// Service Worker Unificado para Átrios App (v1.3.10)
 // Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
-const SW_VERSION = '1.3.9';
+const SW_VERSION = '1.3.10';
 
 const TAG_DEDUP_WINDOW_MS = 60000;
 const CONTENT_DEDUP_WINDOW_MS = 2500;
@@ -210,6 +210,14 @@ async function fetchTargetLocaleFromServer(data) {
 }
 
 async function getSwDeviceLocale(additionalData) {
+  const clientLoc = await readLocaleFromClients();
+  if (clientLoc) {
+    if (clientLoc !== swCachedLocale) {
+      await setSwDeviceLocale(clientLoc).catch(() => {});
+    }
+    return clientLoc;
+  }
+
   const idbVal = await readLocaleFromIDB();
   if (idbVal) {
     swCachedLocale = idbVal;
@@ -232,12 +240,6 @@ async function getSwDeviceLocale(additionalData) {
 
   if (swCachedLocale) return swCachedLocale;
 
-  const clientLoc = await readLocaleFromClients();
-  if (clientLoc) {
-    await setSwDeviceLocale(clientLoc).catch(() => {});
-    return clientLoc;
-  }
-
   const serverLoc = await fetchTargetLocaleFromServer(additionalData);
   if (serverLoc) {
     await setSwDeviceLocale(serverLoc).catch(() => {});
@@ -256,7 +258,7 @@ async function translateFieldInSw(text, sourceLang, targetLang) {
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 2600) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
   try {
     const origin = (self.location && self.location.origin) ? self.location.origin : '';
     const resp = await fetch(`${origin}/api/translate`, {
@@ -369,7 +371,7 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
       translateFieldInSw(rawTitle, srcLang, shortLang),
       translateFieldInSw(rawBody, srcLang, shortLang)
     ]),
-    new Promise((resolve) => setTimeout(() => resolve([rawTitle, rawBody]), 2700))
+    new Promise((resolve) => setTimeout(() => resolve([rawTitle, rawBody]), 8500))
   ]);
 
   return {
