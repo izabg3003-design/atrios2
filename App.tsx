@@ -672,7 +672,11 @@ const App: React.FC = () => {
       const onSwMessage = (event: MessageEvent) => {
         if (event.data?.type === 'GET_LOCALE' && event.ports?.[0]) {
           try {
-            event.ports[0].postMessage({ locale: resolveDeviceLocale(localeRef.current) });
+            event.ports[0].postMessage({
+              locale: resolveDeviceLocale(localeRef.current),
+              view: viewRef.current,
+              companyId: currentUserRef.current?.id || ''
+            });
           } catch {}
         }
       };
@@ -848,6 +852,9 @@ const App: React.FC = () => {
       const activeLoc = localeRef.current || 'pt-PT';
       const locSys = getSystemStrings(activeLoc);
       const shortLang = activeLoc.toLowerCase().split('-')[0];
+      const serverTranslated =
+        payload.data?.serverTranslated === '1' || payload.data?.serverTranslated === 'true';
+      const payloadTarget = String(payload.data?.targetLocale || '').toLowerCase().split('-')[0];
       let transMap: any = payload.data?.translations;
       if (typeof transMap === 'string') {
         try { transMap = JSON.parse(transMap); } catch { transMap = null; }
@@ -855,7 +862,10 @@ const App: React.FC = () => {
       const preTranslated = transMap?.[activeLoc] || transMap?.[shortLang] || transMap?.[activeLoc.toLowerCase()];
       const title = preTranslated?.title || payload.notification?.title || payload.data?.title || locSys.alertDefaultTitle;
       const body = preTranslated?.body || payload.notification?.body || payload.data?.body || '';
-      const alreadyLocalized = Boolean(preTranslated?.title || preTranslated?.body) || activeLoc.toLowerCase().startsWith('pt');
+      const alreadyLocalized =
+        Boolean(preTranslated?.title || preTranslated?.body) ||
+        (serverTranslated && payloadTarget === shortLang) ||
+        activeLoc.toLowerCase().startsWith('pt');
       triggerPushNotificationSubmit(title, body, {
         ...(payload.data || {}),
         targetLocale: activeLoc,

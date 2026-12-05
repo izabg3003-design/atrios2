@@ -127,12 +127,18 @@ export async function checkAndApplyAppUpdate(forceImmediateReload = false): Prom
 /**
  * Disparado a partir do Painel Master para forçar a atualização remota em todos os dispositivos
  */
-export async function triggerMasterForceUpdate(customMessage?: string): Promise<{ success: boolean; version?: string; error?: string }> {
+export async function triggerMasterForceUpdate(
+  customMessage?: string,
+  sourceLang?: string
+): Promise<{ success: boolean; version?: string; error?: string }> {
   try {
     const res = await fetch('/api/admin/force-update', {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ customMessage })
+      body: JSON.stringify({
+        customMessage,
+        ...(sourceLang ? { sourceLang } : {})
+      })
     });
 
     const data = await res.json();

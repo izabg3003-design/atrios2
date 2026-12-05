@@ -1,6 +1,6 @@
-// Service Worker Unificado para Átrios App (v1.3.11)
+// Service Worker Unificado para Átrios App (v1.3.12)
 // Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
-const SW_VERSION = '1.3.11';
+const SW_VERSION = '1.3.12';
 
 const TAG_DEDUP_WINDOW_MS = 60000;
 const CONTENT_DEDUP_WINDOW_MS = 2500;
@@ -121,46 +121,72 @@ async function setSwDeviceLocale(locale) {
   await Promise.all(tasks);
 }
 
-async function readLocaleFromClients() {
+async function readLocaleFromClients(additionalData) {
   try {
     if (!self.clients || typeof self.clients.matchAll !== 'function' || typeof MessageChannel === 'undefined') {
-      return '';
+      return { locale: '', isMaster: false };
     }
     const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (!clientList || clientList.length === 0) return '';
+    if (!clientList || clientList.length === 0) return { locale: '', isMaster: false };
 
-    return await Promise.race([
+    const replies = await Promise.race([
       new Promise((resolve) => {
-        let settled = false;
+        const collected = [];
         let remaining = clientList.length;
-        const done = (val) => {
-          if (settled) return;
-          if (val && typeof val === 'string' && val.trim()) {
-            settled = true;
-            resolve(val.trim());
-            return;
-          }
+        const maybeDone = () => {
           remaining -= 1;
-          if (remaining <= 0) {
-            settled = true;
-            resolve('');
-          }
+          if (remaining <= 0) resolve(collected);
         };
 
         clientList.forEach((client) => {
           try {
             const channel = new MessageChannel();
-            channel.port1.onmessage = (evt) => done(evt?.data?.locale || '');
+            channel.port1.onmessage = (evt) => {
+              const d = evt?.data;
+              if (d && typeof d.locale === 'string' && d.locale.trim()) {
+                collected.push({
+                  locale: d.locale.trim(),
+                  view: String(d.view || '').toLowerCase().trim(),
+                  companyId: String(d.companyId || '').toLowerCase().trim(),
+                  focused: Boolean(client.focused)
+                });
+              }
+              maybeDone();
+            };
             client.postMessage({ type: 'GET_LOCALE' }, [channel.port2]);
           } catch {
-            done('');
+            maybeDone();
           }
         });
       }),
-      new Promise((resolve) => setTimeout(() => resolve(''), 300))
+      new Promise((resolve) => setTimeout(() => resolve([]), 320))
     ]);
+
+    if (!Array.isArray(replies) || replies.length === 0) {
+      return { locale: '', isMaster: false };
+    }
+
+    const targetAud = String(additionalData?.targetAudience || '').toLowerCase().trim();
+    const targetComp = String(additionalData?.companyId || '').toLowerCase().trim();
+
+    if (targetAud === 'master') {
+      const masterMatch = replies.find((r) => r.view === 'master');
+      if (masterMatch) return { locale: masterMatch.locale, isMaster: true };
+    }
+
+    const nonMaster = replies.filter((r) => r.view !== 'master');
+    if (targetComp && targetComp !== 'master' && targetComp !== 'guest') {
+      const exactComp = nonMaster.find((r) => r.companyId && r.companyId === targetComp);
+      if (exactComp) return { locale: exactComp.locale, isMaster: false };
+    }
+
+    const focusedNonMaster = nonMaster.find((r) => r.focused);
+    if (focusedNonMaster) return { locale: focusedNonMaster.locale, isMaster: false };
+    if (nonMaster.length > 0) return { locale: nonMaster[0].locale, isMaster: false };
+
+    return { locale: replies[0].locale, isMaster: replies[0].view === 'master' };
   } catch {
-    return '';
+    return { locale: '', isMaster: false };
   }
 }
 
@@ -210,12 +236,13 @@ async function fetchTargetLocaleFromServer(data) {
 }
 
 async function getSwDeviceLocale(additionalData) {
-  const clientLoc = await readLocaleFromClients();
-  if (clientLoc) {
-    if (clientLoc !== swCachedLocale) {
-      await setSwDeviceLocale(clientLoc).catch(() => {});
+  const clientInfo = await readLocaleFromClients(additionalData);
+  const targetAud = String(additionalData?.targetAudience || '').toLowerCase().trim();
+  if (clientInfo.locale && (!clientInfo.isMaster || targetAud === 'master')) {
+    if (clientInfo.locale !== swCachedLocale) {
+      await setSwDeviceLocale(clientInfo.locale).catch(() => {});
     }
-    return clientLoc;
+    return clientInfo.locale;
   }
 
   const idbVal = await readLocaleFromIDB();
@@ -246,7 +273,7 @@ async function getSwDeviceLocale(additionalData) {
     return serverLoc;
   }
 
-  return '';
+  return clientInfo.locale || '';
 }
 
 async function translateFieldInSw(text, sourceLang, targetLang) {
@@ -302,18 +329,22 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
   }
 
   const payloadTarget = normalizeSwLang(data?.targetLocale || '');
+  const serverTranslated =
+    data?.serverTranslated === true ||
+    data?.serverTranslated === '1' ||
+    data?.serverTranslated === 'true';
   let deviceLocale = await getSwDeviceLocale(data);
   let shortLang = normalizeSwLang(deviceLocale);
 
   // Nunca reverter uma notificação já traduzida pelo servidor para outro idioma (ex: bn, ru, es)
   // de volta para Português apenas porque o navegador guardou 'pt-PT' por defeito anteriormente.
-  if (payloadTarget && !payloadTarget.startsWith('pt') && (!shortLang || shortLang.startsWith('pt'))) {
-    const liveClientLoc = await readLocaleFromClients();
-    const liveShort = normalizeSwLang(liveClientLoc);
-    if (liveShort && !liveShort.startsWith('pt')) {
-      deviceLocale = liveClientLoc;
+  if (payloadTarget && !payloadTarget.startsWith('pt') && serverTranslated && (!shortLang || shortLang.startsWith('pt'))) {
+    const liveClient = await readLocaleFromClients(data);
+    const liveShort = normalizeSwLang(liveClient?.locale || '');
+    if (liveShort && !liveShort.startsWith('pt') && !liveClient?.isMaster) {
+      deviceLocale = liveClient.locale;
       shortLang = liveShort;
-      void setSwDeviceLocale(liveClientLoc).catch(() => {});
+      void setSwDeviceLocale(liveClient.locale).catch(() => {});
     } else {
       const serverLoc = await fetchTargetLocaleFromServer(data);
       const serverShort = normalizeSwLang(serverLoc);
@@ -331,8 +362,13 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
     return { title: rawTitle, body: rawBody };
   }
 
-  // 1. Se o servidor já traduziu especificamente para este idioma, manter como está
-  if (payloadTarget && payloadTarget === shortLang) {
+  // 1. Apenas aceitar diretamente o texto do payload se o servidor confirmou tradução real para este idioma
+  const srcNorm = normalizeSwLang(data?.sourceLang || 'pt');
+  const trustedServerMatch =
+    payloadTarget &&
+    payloadTarget === shortLang &&
+    (serverTranslated || (srcNorm && srcNorm === shortLang));
+  if (trustedServerMatch) {
     return { title: rawTitle, body: rawBody };
   }
 
@@ -365,7 +401,7 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
   }
 
   // 3. Tradução de contingência direta em segundo plano pelo Service Worker para garantir idioma do dispositivo
-  const srcLang = data?.sourceLang || payloadTarget || 'pt';
+  const srcLang = data?.sourceLang || (serverTranslated ? payloadTarget : '') || 'pt';
   const [finalTitle, finalBody] = await Promise.race([
     Promise.all([
       translateFieldInSw(rawTitle, srcLang, shortLang),

@@ -101,16 +101,16 @@ async function translateWithGooglePublic(
 
   const endpoints = [
     {
-      id: 'clients5-dict',
-      url: `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text)}`
+      id: 'googleapis-gtx',
+      url: `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`
     },
     {
       id: 'google-gtx',
       url: `https://translate.google.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`
     },
     {
-      id: 'googleapis-gtx',
-      url: `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`
+      id: 'clients5-dict',
+      url: `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text)}`
     },
     {
       id: 'googleapis-dict',
@@ -126,7 +126,7 @@ async function translateWithGooglePublic(
   for (const ep of candidateEndpoints) {
     try {
       const response = await fetch(ep.url, {
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(2200),
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
           'Accept': 'application/json, text/plain, */*'
@@ -165,7 +165,7 @@ async function translateWithLingva(
   try {
     const ftUrl = `https://ftapi.pythonanywhere.com/translate?sl=${encodeURIComponent(sl)}&dl=${encodeURIComponent(tl)}&text=${encodeURIComponent(text)}`;
     const ftRes = await fetch(ftUrl, {
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(2500),
       headers: { 'Accept': 'application/json' }
     });
     if (ftRes.ok) {
@@ -179,7 +179,7 @@ async function translateWithLingva(
 
   const url = `https://lingva.ml/api/v1/${encodeURIComponent(sl)}/${encodeURIComponent(tl)}/${encodeURIComponent(text)}`;
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(3500),
+    signal: AbortSignal.timeout(2500),
     headers: { 'Accept': 'application/json' }
   });
   if (!response.ok) {
@@ -206,7 +206,7 @@ async function translateWithMyMemory(
 
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(langPair)}`;
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(3500),
+    signal: AbortSignal.timeout(2500),
     headers: {
       'Accept': 'application/json'
     }
@@ -340,13 +340,14 @@ Rules:
 3. Preserve numbers, measurements, dates, currencies, and technical construction terminology accurately (e.g., drywall, concrete, scaffolding, circuit breaker, plomberie, maçonnerie, etc.).
 4. Use natural, clear phrasing suitable for text-to-speech audio playback.`;
 
+        const geminiTimeoutMs = context === 'notification' ? 950 : 1800;
         const response = await Promise.race([
           ai.models.generateContent({
             model: 'gemini-2.5-flash',
             contents: prompt
           }),
           new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Gemini translation timeout after 1800ms')), 1800)
+            setTimeout(() => reject(new Error(`Gemini translation timeout after ${geminiTimeoutMs}ms`)), geminiTimeoutMs)
           )
         ]);
 
@@ -378,6 +379,9 @@ Rules:
         
         if (isQuotaError) {
           geminiQuotaExhaustedUntil = Date.now() + 60 * 60 * 1000;
+        } else if (context === 'notification') {
+          // If Gemini timed out or errored during a push notification dispatch, skip Gemini briefly so parallel languages finish instantly
+          geminiQuotaExhaustedUntil = Date.now() + 3 * 60 * 1000;
         }
       }
     }

@@ -5554,7 +5554,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         {/* TAB: Atualização Remota Global OTA (Sem Reinstalar) */}
         {activeTab === 'app_update' && (
           <div className="space-y-8 animate-in fade-in">
-            <MasterAppUpdateManager />
+            <MasterAppUpdateManager locale={locale} />
           </div>
         )}
 

@@ -24,11 +24,13 @@ import {
 interface MasterAppUpdateManagerProps {
   onSuccess?: () => void;
   className?: string;
+  locale?: string;
 }
 
 export const MasterAppUpdateManager: React.FC<MasterAppUpdateManagerProps> = ({ 
   onSuccess,
-  className = '' 
+  className = '',
+  locale = 'pt-PT'
 }) => {
   const [versionInfo, setVersionInfo] = useState<AppVersionInfo | null>(null);
   const [loadingVersion, setLoadingVersion] = useState<boolean>(true);
@@ -65,7 +67,8 @@ export const MasterAppUpdateManager: React.FC<MasterAppUpdateManagerProps> = ({
     setShowConfirmModal(false);
     try {
       const msg = customMessage.trim() || undefined;
-      const res = await triggerMasterForceUpdate(msg);
+      const srcLang = !msg || String(locale || 'pt-PT').toLowerCase().startsWith('pt') ? 'pt' : 'auto';
+      const res = await triggerMasterForceUpdate(msg, srcLang);
       
       if (res.success) {
         setLastUpdateResult({

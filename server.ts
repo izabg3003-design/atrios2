@@ -99,20 +99,20 @@ async function translatePushContent(
   body: string,
   targetLangRaw: string,
   sourceLangRaw: string = 'pt'
-): Promise<{ title: string; body: string }> {
+): Promise<{ title: string; body: string; translated: boolean }> {
   const cleanTitle = (title || '').trim();
   const cleanBody = (body || '').trim();
   const sourceCode = normalizePushTargetLocale(sourceLangRaw === 'auto' ? '' : sourceLangRaw);
   const targetCode = normalizePushTargetLocale(targetLangRaw);
 
   if (sourceLangRaw !== 'auto' && sourceCode === targetCode) {
-    return { title, body };
+    return { title, body, translated: true };
   }
 
   const cacheKey = `${sourceLangRaw === 'auto' ? 'auto' : sourceCode}::${targetCode}::${cleanTitle}::${cleanBody}`;
   const cached = pushTranslationCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return { title: cached.title, body: cached.body };
+    return { title: cached.title, body: cached.body, translated: true };
   }
 
   try {
@@ -120,19 +120,34 @@ async function translatePushContent(
     const translationPromise = Promise.all([
       cleanTitle
         ? translateText({ text: cleanTitle, sourceLang: sl, targetLang: targetCode, context: 'notification' })
-        : Promise.resolve({ translatedText: '' }),
+        : Promise.resolve({ translatedText: '', engine: 'google-translate' }),
       cleanBody
         ? translateText({ text: cleanBody, sourceLang: sl, targetLang: targetCode, context: 'notification' })
-        : Promise.resolve({ translatedText: '' })
+        : Promise.resolve({ translatedText: '', engine: 'google-translate' })
     ]);
 
     const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`Push translation timeout (${targetCode})`)), 4000)
+      setTimeout(() => reject(new Error(`Push translation timeout (${targetCode})`)), 7500)
     );
 
     const [tRes, bRes] = await Promise.race([translationPromise, timeoutPromise]);
+    const tEngine = (tRes as any)?.engine;
+    const bEngine = (bRes as any)?.engine;
     const finalTitle = (tRes as any)?.translatedText?.trim() || title;
     const finalBody = (bRes as any)?.translatedText?.trim() || body;
+
+    const titleOk = !cleanTitle || (tEngine && tEngine !== 'fallback');
+    const bodyOk = !cleanBody || (bEngine && bEngine !== 'fallback');
+    const actuallyDiff =
+      targetCode === sourceCode ||
+      (cleanTitle.length < 10 && cleanBody.length < 15) ||
+      finalTitle.toLowerCase() !== cleanTitle.toLowerCase() ||
+      finalBody.toLowerCase() !== cleanBody.toLowerCase();
+
+    const isTranslated = Boolean(titleOk && bodyOk && actuallyDiff);
+    if (!isTranslated) {
+      return { title, body, translated: false };
+    }
 
     pushTranslationCache.set(cacheKey, {
       title: finalTitle,
@@ -150,10 +165,10 @@ async function translatePushContent(
       }
     }
 
-    return { title: finalTitle, body: finalBody };
+    return { title: finalTitle, body: finalBody, translated: true };
   } catch (err: any) {
     console.warn(`[Push Translate Fallback -> ${targetCode}]`, err?.message || err);
-    return { title, body };
+    return { title, body, translated: false };
   }
 }
 
@@ -2170,9 +2185,10 @@ async function startServer() {
         const ptBody = "Pronto! Você receberá alertas em tempo real sobre orçamentos, mensagens e novidades.";
         const locCode = normalizePushTargetLocale(finalLocale);
         const localizedWelcome = await translatePushContent(ptTitle, ptBody, finalLocale, "pt");
+        const isTranslatedWelcome = localizedWelcome.translated || locCode === 'pt';
         const welcomeTranslations: Record<string, { title: string; body: string }> = {
           pt: { title: ptTitle, body: ptBody },
-          [locCode]: localizedWelcome
+          ...(localizedWelcome.translated ? { [locCode]: { title: localizedWelcome.title, body: localizedWelcome.body } } : {})
         };
         const welcomePayload = JSON.stringify({
           title: localizedWelcome.title,
@@ -2183,8 +2199,9 @@ async function startServer() {
           renotify: true,
           vibrate: [200, 100, 200],
           data: {
-            targetLocale: locCode,
+            targetLocale: isTranslatedWelcome ? locCode : "pt",
             sourceLang: "pt",
+            serverTranslated: isTranslatedWelcome ? "1" : "0",
             translations: JSON.stringify(welcomeTranslations)
           }
         });
@@ -2520,7 +2537,7 @@ async function startServer() {
       currentSubs = await Promise.race([
         fetchSubscriptionsFromSupabase(true),
         new Promise<{ web: any[]; fcm: any[] }>((resolve) =>
-          setTimeout(() => resolve(currentSubs), 1800)
+          setTimeout(() => resolve(currentSubs), 3000)
         )
       ]);
     } catch {}
@@ -2560,7 +2577,7 @@ async function startServer() {
       const email = String(sub.email || '').toLowerCase().trim();
       const role = String(sub.role || '').toLowerCase().trim();
 
-      return cId === 'master' || plan === 'master' || role === 'master' ||
+      return cId === 'master' || role === 'master' || (plan === 'master' && role !== 'user') ||
              (email && allowedMasterSet.has(email)) ||
              cId.includes('izarellebraga') || email.includes('izarellebraga') ||
              cId.includes('jeferson') || email.includes('jeferson') ||
@@ -2675,6 +2692,7 @@ async function startServer() {
     const translationsMap: Record<string, { title: string; body: string }> = {
       [sourceCode]: { title, body }
     };
+    const translatedLangSet = new Set<string>(sourceLang === 'auto' ? [] : [sourceCode]);
     const priorityLangCodes: string[] = [];
 
     if (!skipTranslation) {
@@ -2699,22 +2717,42 @@ async function startServer() {
       }
 
       priorityLangCodes.push(...Array.from(prioritySet));
-      const allTargetLangs = [...priorityLangCodes, ...Array.from(fallbackSet)];
+      const fallbackLangCodes = Array.from(fallbackSet);
 
-      if (allTargetLangs.length > 0) {
+      const translateLangBatch = async (langs: string[]) => {
+        if (langs.length === 0) return;
         await Promise.allSettled(
-          allTargetLangs.map(async (langCode) => {
+          langs.map(async (langCode) => {
             const translated = await translatePushContent(title, body, langCode, sourceLang);
-            translationsMap[langCode] = translated;
+            if (translated.translated) {
+              translationsMap[langCode] = { title: translated.title, body: translated.body };
+              translatedLangSet.add(langCode);
+            }
           })
         );
+      };
+
+      // Traduzir primeiro os idiomas reais dos dispositivos conectados para evitar contenção de rede/rate limit
+      await translateLangBatch(priorityLangCodes);
+      if (fallbackLangCodes.length > 0) {
+        await Promise.race([
+          translateLangBatch(fallbackLangCodes),
+          new Promise<void>((resolve) => setTimeout(resolve, 4500))
+        ]);
       }
     }
 
-    const getLocalizedForSub = (sub: any): { title: string; body: string } => {
-      if (skipTranslation) return { title, body };
-      const langCode = normalizePushTargetLocale(sub?.locale);
-      return translationsMap[langCode] || { title, body };
+    const getLocalizedForSub = (sub: any): { title: string; body: string; langCode: string; translated: boolean } => {
+      const langCode = skipTranslation ? sourceCode : normalizePushTargetLocale(sub?.locale);
+      if (skipTranslation) return { title, body, langCode, translated: true };
+      const isTranslated = translatedLangSet.has(langCode);
+      const entry = isTranslated ? translationsMap[langCode] : null;
+      return {
+        title: entry?.title || title,
+        body: entry?.body || body,
+        langCode: isTranslated ? langCode : sourceCode,
+        translated: isTranslated
+      };
     };
 
     // 0. Disparo Instantâneo em tempo real via Supabase Realtime WebSocket (com traduções pré-carregadas)
@@ -2735,6 +2773,7 @@ async function startServer() {
           ...Object.keys(translationsMap).filter((k) => !priorityLangCodes.includes(k))
         ];
         for (const k of orderedKeys) {
+          if (!translatedLangSet.has(k)) continue;
           const v = translationsMap[k];
           if (!v) continue;
           if (excludeSourcePt && (k === 'pt' || k === 'pt-PT')) continue;
@@ -2752,15 +2791,16 @@ async function startServer() {
     const serializedWebTranslations = serializeTranslationsFor(omitRedundantPt, 3000);
     const serializedFcmTranslations = serializeTranslationsFor(omitRedundantPt, 2500);
 
-    console.log(`[PWA Push Dispatch] Alvo '${targetAudience}': ${filteredWeb.length} WebPush e ${filteredFcm.length} FCM destinatários | Idiomas: ${Object.keys(translationsMap).join(', ')}.`);
+    console.log(`[PWA Push Dispatch] Alvo '${targetAudience}': ${filteredWeb.length} WebPush e ${filteredFcm.length} FCM destinatários | Idiomas traduzidos: ${Array.from(translatedLangSet).join(', ')}.`);
 
     const deadWebEndpoints: string[] = [];
     const webPayloadCache = new Map<string, string>();
     const getWebPayloadForLang = (sub: any) => {
-      const langCode = skipTranslation ? sourceCode : normalizePushTargetLocale(sub?.locale);
-      let cachedPayload = webPayloadCache.get(langCode);
+      const requestedLang = skipTranslation ? sourceCode : normalizePushTargetLocale(sub?.locale);
+      const loc = getLocalizedForSub(sub);
+      const cacheKey = `${requestedLang}:${loc.translated ? '1' : '0'}`;
+      let cachedPayload = webPayloadCache.get(cacheKey);
       if (!cachedPayload) {
-        const loc = getLocalizedForSub(sub);
         const transPayloadStr = serializedWebTranslations;
         cachedPayload = JSON.stringify({
           title: loc.title,
@@ -2775,12 +2815,13 @@ async function startServer() {
             url: normalizedExtraData?.url || '/',
             ...normalizedExtraData,
             sourceLang,
-            targetLocale: langCode,
+            targetLocale: loc.langCode,
+            serverTranslated: loc.translated ? '1' : '0',
             skipTranslation: skipTranslation ? '1' : '',
             ...(transPayloadStr ? { translations: transPayloadStr } : {})
           }
         });
-        webPayloadCache.set(langCode, cachedPayload);
+        webPayloadCache.set(cacheKey, cachedPayload);
       }
       return cachedPayload;
     };
@@ -2838,14 +2879,19 @@ async function startServer() {
         await Promise.all(
           Array.from(fcmGroupsByLang.entries()).map(async ([langCode, groupTokens]) => {
             try {
-              const loc = skipTranslation
-                ? { title, body }
-                : (translationsMap[langCode] || { title, body });
+              const isTranslated = skipTranslation || translatedLangSet.has(langCode);
+              const entry = (!skipTranslation && isTranslated) ? translationsMap[langCode] : null;
+              const loc = {
+                title: entry?.title || title,
+                body: entry?.body || body
+              };
+              const effectiveTargetLocale = (skipTranslation || isTranslated) ? langCode : sourceCode;
               const transPayloadStr = serializedFcmTranslations;
               const fcmDataPayload: Record<string, any> = {
                 ...normalizedExtraData,
                 sourceLang,
-                targetLocale: langCode,
+                targetLocale: effectiveTargetLocale,
+                serverTranslated: isTranslated ? '1' : '0',
                 skipTranslation: skipTranslation ? '1' : '',
                 ...(transPayloadStr ? { translations: transPayloadStr } : {})
               };
@@ -3145,7 +3191,7 @@ async function startServer() {
   // 3.7. Disparar Atualização Remota Forçada a partir do Master (OTA)
   app.post("/api/admin/force-update", requireMasterAuth, async (req, res) => {
     try {
-      const { customMessage } = req.body || {};
+      const { customMessage, sourceLang } = req.body || {};
       const current = getAppVersionData();
       const newCode = (current.versionCode || 120) + 1;
       const parts = (current.version || "1.2.0").split(".");
@@ -3170,34 +3216,24 @@ async function startServer() {
       }
       console.log(`[AppUpdate] Master disparou ATUALIZAÇÃO FORÇADA para versão ${newVersion} (code: ${newCode})`);
 
-      // 1. Broadcast instantâneo em tempo real via Supabase Realtime WebSocket (0ms de latência para clientes abertos)
-      broadcastRealtimePush(
-        "🚀 Nova Atualização do Sistema Átrios!",
-        updatedData.message || "O aplicativo foi atualizado com melhorias essenciais.",
-        "all",
-        {
-          type: "FORCE_UPDATE",
-          version: updatedData.version,
-          versionCode: updatedData.versionCode,
-          updatedAt: updatedData.updatedAt,
-          forceUpdate: true
-        }
-      );
-
-      // 2. Disparo de Push Notification para todos os dispositivos instalados / em segundo plano
-      sendPushBroadcast(
-        "🚀 Sistema Átrios Atualizado!",
-        updatedData.message || "O aplicativo foi atualizado. Toque para acessar as novidades!",
-        "all",
-        {
-          type: "FORCE_UPDATE",
-          version: updatedData.version,
-          versionCode: updatedData.versionCode,
-          updatedAt: updatedData.updatedAt,
-          forceUpdate: true,
-          url: `/?_upd=${Date.now()}`
-        }
-      ).catch(err => console.error("[AppUpdate] Push broadcast warning:", err));
+      // Disparo unificado via Realtime (traduzido) + Web Push + FCM para todos os dispositivos instalados / em segundo plano
+      await Promise.race([
+        sendPushBroadcast(
+          "🚀 Sistema Átrios Atualizado!",
+          updatedData.message || "O aplicativo foi atualizado. Toque para acessar as novidades!",
+          "all",
+          {
+            type: "FORCE_UPDATE",
+            version: updatedData.version,
+            versionCode: updatedData.versionCode,
+            updatedAt: updatedData.updatedAt,
+            forceUpdate: true,
+            sourceLang: (typeof sourceLang === 'string' && sourceLang.trim()) ? sourceLang.trim() : 'pt',
+            url: `/?_upd=${Date.now()}`
+          }
+        ).catch(err => console.error("[AppUpdate] Push broadcast warning:", err)),
+        new Promise<void>((resolve) => setTimeout(resolve, 7500))
+      ]);
 
       return res.json({
         success: true,
