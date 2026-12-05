@@ -60,7 +60,10 @@ import {
   Sparkles,
   Layers,
   Database,
-  RefreshCw
+  RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  Menu
 } from 'lucide-react';
 import { 
   BarChart, 
@@ -180,6 +183,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const t = translations[locale];
   const [isSyncing, setIsSyncing] = useState(false);
   const [activeTab, setActiveTab] = useState<'home' | 'users' | 'notifications' | 'messages' | 'coupons' | 'store' | 'products' | 'push' | 'jobs' | 'hero_video' | 'banners' | 'client_requests' | 'backup' | 'app_update'>('home');
+  const [mobileNavOpen, setMobileNavOpen] = useState(true);
   const [activeNotifications, setActiveNotifications] = useState<GlobalNotification[]>([]);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [targetAudience, setTargetAudience] = useState<AudienceType>('all');
@@ -333,6 +337,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const [masterChatTranslations, setMasterChatTranslations] = useState<Record<string, string>>({});
   const [newMessage, setNewMessage] = useState('');
   const [isTranslating, setIsTranslating] = useState(false);
+  const [chatUserSearch, setChatUserSearch] = useState('');
+  const chatMessagesContainerRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Traduz automaticamente as mensagens enviadas pelos utilizadores para o idioma ativo no painel Master
@@ -1436,8 +1442,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   };
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    const container = chatMessagesContainerRef.current;
+    if (container) {
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+    }
+  }, [messages, selectedCompanyId]);
 
   // Contagem de Pedidos de Obras & Clientes pendentes ou abertos
   const pendingClientRequestsCount = useMemo(() => {
@@ -1648,11 +1657,22 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     }
   };
 
+  const selectMasterTab = (tabId: typeof activeTab) => {
+    setActiveTab(tabId);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setMobileNavOpen(false);
+    }
+  };
+
   const selectChat = (companyId: string) => {
+    setActiveTab('messages');
     setSelectedCompanyId(companyId);
     selectedCompanyIdRef.current = companyId;
     setMessages(getMessages(companyId));
     markMessagesAsRead(companyId, 'master');
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setMobileNavOpen(false);
+    }
   };
 
   const handleClearChat = async (companyId: string) => {
@@ -2666,7 +2686,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white p-8 font-sans relative">
+    <div className="min-h-screen bg-slate-950 text-white p-4 sm:p-6 lg:p-8 font-sans relative overflow-x-hidden">
       
       {/* Balão Flutuante de Notificação de Desbloqueio no Master */}
       {pendingUnlockCompanies.length > 0 && (
@@ -2872,112 +2892,233 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto space-y-10">
-        <div className="flex flex-col md:flex-row justify-between items-center border-b border-white/10 pb-8 gap-8">
-          <div className="flex items-center justify-between w-full md:w-auto gap-4">
-            <div className="flex items-center gap-4">
-              <div className="bg-amber-500 p-3 rounded-2xl shadow-lg shadow-amber-500/20"><ShieldCheck size={32} className="text-slate-950" /></div>
-              <div><h1 className="text-4xl font-black tracking-tighter italic uppercase">{t.masterPanelTitle}</h1><p className="text-slate-400 font-bold uppercase tracking-widest text-xs">{t.masterPanelSub}</p></div>
-            </div>
-            <button 
-              onClick={onLogout} 
-              className="md:hidden flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-400 border border-red-500/30 transition-all font-black text-xs uppercase tracking-wider shrink-0 cursor-pointer"
-            >
-              <LogOut size={16} /> {t.logout}
-            </button>
-          </div>
-          <div className="flex items-center gap-4 w-full md:w-auto justify-between md:justify-end">
-            <nav className="flex flex-wrap bg-white/5 p-1 rounded-2xl border border-white/10 gap-1">
-            {[
-              { id: 'home', label: t.masterHomeTab, icon: LayoutDashboard },
-              { id: 'hero_video', label: locale.startsWith('pt') ? 'Vídeos da Landing' : 'Landing Videos', icon: Film },
-              { id: 'banners', label: locale.startsWith('pt') ? 'Banners Tela Cheia' : 'Intro Banners', icon: Layers },
-              { id: 'client_requests', label: locale.startsWith('pt') ? 'Obras & Clientes' : 'Client Requests', icon: Wrench },
-              { id: 'users', label: t.masterUsersTab, icon: Users },
-              { id: 'messages', label: t.masterMessagesTab, icon: MessageSquare },
-              { id: 'jobs', label: 'Vagas de Trabalho', icon: HardHat },
-              { id: 'store', label: t.masterStoreTab, icon: ShoppingBag },
-              { id: 'products', label: 'Produtos', icon: Package },
-              { id: 'coupons', label: t.masterCouponsTab, icon: Ticket },
-              { id: 'notifications', label: t.masterNotificationsTab, icon: Bell },
-              { id: 'push', label: locale.startsWith('pt') ? 'Disparar Push' : 'Send Push', icon: Smartphone },
-              { id: 'app_update', label: locale.startsWith('pt') ? 'Atualizar App (OTA)' : 'App Update (OTA)', icon: RefreshCw },
-              { id: 'backup', label: locale.startsWith('pt') ? 'Backup Base de Dados' : 'Database Backup', icon: Database },
-            ].map(tab => (
-              <button key={tab.id} onClick={() => setActiveTab(tab.id as any)} className={`relative px-6 py-2.5 rounded-xl font-black text-xs uppercase transition-all flex items-center gap-2 ${activeTab === tab.id ? 'bg-amber-50 text-slate-950 shadow-lg' : 'text-slate-400 hover:text-white'}`}>
-                <tab.icon size={16} /> {tab.label}
-                
-                {tab.id === 'client_requests' && pendingClientRequestsCount > 0 && (
-                  <span className="relative flex h-5 min-w-[22px] px-1.5 items-center justify-center">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-red-600 text-white items-center justify-center text-[10px] font-black border-2 border-slate-950 shadow-lg animate-pulse">
-                      +{pendingClientRequestsCount}
-                    </span>
-                  </span>
-                )}
+      <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8 min-w-0">
+        {(() => {
+          const navGroups: Array<{
+            id: string;
+            title: string;
+            dotClass: string;
+            items: Array<{
+              id: typeof activeTab;
+              label: string;
+              icon: React.ComponentType<{ size?: number; className?: string }>;
+              badge?: number;
+              badgeColor?: 'red' | 'amber';
+            }>;
+          }> = [
+            {
+              id: 'operations',
+              title: locale.startsWith('pt') ? 'Operação & Suporte' : 'Operations & Support',
+              dotClass: 'bg-amber-400',
+              items: [
+                { id: 'home', label: t.masterHomeTab, icon: LayoutDashboard },
+                {
+                  id: 'client_requests',
+                  label: locale.startsWith('pt') ? 'Obras & Clientes' : 'Client Requests',
+                  icon: Wrench,
+                  badge: pendingClientRequestsCount,
+                  badgeColor: 'red',
+                },
+                {
+                  id: 'users',
+                  label: t.masterUsersTab,
+                  icon: Users,
+                  badge: totalUsersBadgeCount,
+                  badgeColor: 'red',
+                },
+                {
+                  id: 'messages',
+                  label: t.masterMessagesTab,
+                  icon: MessageSquare,
+                  badge: unreadMessagesTotalCount,
+                  badgeColor: 'red',
+                },
+                {
+                  id: 'jobs',
+                  label: locale.startsWith('pt') ? 'Vagas de Trabalho' : 'Job Offers',
+                  icon: HardHat,
+                  badge: pendingJobsCount,
+                  badgeColor: 'amber',
+                },
+              ],
+            },
+            {
+              id: 'commerce',
+              title: locale.startsWith('pt') ? 'Loja & Comercial' : 'Store & Commerce',
+              dotClass: 'bg-emerald-400',
+              items: [
+                {
+                  id: 'store',
+                  label: t.masterStoreTab,
+                  icon: ShoppingBag,
+                  badge: pendingStoreOrdersCount,
+                  badgeColor: 'amber',
+                },
+                { id: 'products', label: locale.startsWith('pt') ? 'Produtos' : 'Products', icon: Package },
+                { id: 'coupons', label: t.masterCouponsTab, icon: Ticket },
+              ],
+            },
+            {
+              id: 'media',
+              title: locale.startsWith('pt') ? 'Comunicação & Mídia' : 'Comms & Media',
+              dotClass: 'bg-blue-400',
+              items: [
+                { id: 'push', label: locale.startsWith('pt') ? 'Disparar Push' : 'Send Push', icon: Smartphone },
+                { id: 'notifications', label: t.masterNotificationsTab, icon: Bell },
+                { id: 'banners', label: locale.startsWith('pt') ? 'Banners Tela Cheia' : 'Intro Banners', icon: Layers },
+                { id: 'hero_video', label: locale.startsWith('pt') ? 'Vídeos Landing' : 'Landing Videos', icon: Film },
+              ],
+            },
+            {
+              id: 'system',
+              title: locale.startsWith('pt') ? 'Sistema & Dados' : 'System & Data',
+              dotClass: 'bg-slate-400',
+              items: [
+                { id: 'app_update', label: locale.startsWith('pt') ? 'Atualizar App (OTA)' : 'App Update (OTA)', icon: RefreshCw },
+                { id: 'backup', label: locale.startsWith('pt') ? 'Backup Base de Dados' : 'Database Backup', icon: Database },
+              ],
+            },
+          ];
 
-                {tab.id === 'users' && totalUsersBadgeCount > 0 && (
-                  <span className="relative flex h-5 min-w-[22px] px-1.5 items-center justify-center">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-red-600 text-white items-center justify-center text-[10px] font-black border-2 border-slate-950 shadow-lg animate-pulse">
-                      +{totalUsersBadgeCount}
-                    </span>
-                  </span>
-                )}
+          const allNavItems = navGroups.flatMap(g => g.items);
+          const currentTabMeta = allNavItems.find(item => item.id === activeTab) || allNavItems[0];
+          const totalMenuAlerts =
+            pendingClientRequestsCount +
+            totalUsersBadgeCount +
+            unreadMessagesTotalCount +
+            pendingJobsCount +
+            pendingStoreOrdersCount;
 
-                {tab.id === 'messages' && unreadMessagesTotalCount > 0 && (
-                  <span className="relative flex h-5 min-w-[22px] px-1.5 items-center justify-center">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-red-600 text-white items-center justify-center text-[10px] font-black border-2 border-slate-950 shadow-lg animate-pulse">
-                      +{unreadMessagesTotalCount}
-                    </span>
-                  </span>
-                )}
+          return (
+            <header className="space-y-4 border-b border-white/10 pb-6">
+              {/* Top Utility Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="bg-amber-500 p-2.5 sm:p-3 rounded-2xl shadow-lg shadow-amber-500/20 shrink-0">
+                    <ShieldCheck size={28} className="text-slate-950" />
+                  </div>
+                  <div className="min-w-0">
+                    <h1 className="text-2xl sm:text-3xl font-black tracking-tighter italic uppercase truncate">
+                      {t.masterPanelTitle}
+                    </h1>
+                    <p className="text-slate-400 font-bold uppercase tracking-widest text-[11px] truncate">
+                      {t.masterPanelSub}
+                    </p>
+                  </div>
+                </div>
 
-                {tab.id === 'jobs' && pendingJobsCount > 0 && (
-                  <span className="relative flex h-5 min-w-[22px] px-1.5 items-center justify-center">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-amber-500 text-slate-950 items-center justify-center text-[10px] font-black border-2 border-slate-950 shadow-lg animate-pulse">
-                      +{pendingJobsCount}
-                    </span>
-                  </span>
-                )}
+                <div className="flex items-center gap-2.5 shrink-0 ml-auto">
+                  {onLocaleChange && (
+                    <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-xl px-3 py-2 shrink-0">
+                      <Globe size={14} className="text-amber-400 shrink-0" />
+                      <select
+                        value={locale}
+                        onChange={(e) => onLocaleChange(e.target.value as Locale)}
+                        aria-label="Language"
+                        className="bg-transparent text-xs font-black text-white uppercase outline-none cursor-pointer"
+                      >
+                        {LOCALE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value} className="bg-slate-900 text-white">
+                            {opt.flag} {opt.shortLabel}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
-                {tab.id === 'store' && pendingStoreOrdersCount > 0 && (
-                  <span className="relative flex h-5 min-w-[22px] px-1.5 items-center justify-center">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-amber-500 text-slate-950 items-center justify-center text-[10px] font-black border-2 border-slate-950 shadow-lg animate-pulse">
-                      +{pendingStoreOrdersCount}
-                    </span>
-                  </span>
-                )}
-              </button>
-            ))}
-
-            {onLocaleChange && (
-              <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 shrink-0">
-                <Globe size={14} className="text-amber-400 shrink-0" />
-                <select
-                  value={locale}
-                  onChange={(e) => onLocaleChange(e.target.value as Locale)}
-                  aria-label="Language"
-                  className="bg-transparent text-xs font-black text-white uppercase outline-none cursor-pointer"
-                >
-                  {LOCALE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value} className="bg-slate-900 text-white">
-                      {opt.flag} {opt.shortLabel}
-                    </option>
-                  ))}
-                </select>
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 transition-all font-black text-xs uppercase tracking-wider shrink-0 whitespace-nowrap cursor-pointer"
+                  >
+                    <LogOut size={15} /> {t.logout}
+                  </button>
+                </div>
               </div>
-            )}
 
-            <button onClick={onLogout} className="px-5 py-2.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-xl transition-all font-black text-xs uppercase flex items-center gap-2 cursor-pointer shadow-sm">
-              <LogOut size={15} /> {t.logout}
-            </button>
-          </nav>
-          </div>
-        </div>
+              {/* Mobile Menu Toggle Bar */}
+              <div className="md:hidden">
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(prev => !prev)}
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-slate-900/90 border border-white/15 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Menu size={18} className="text-amber-400 shrink-0" />
+                    <span className="text-[11px] font-black uppercase tracking-widest text-slate-400 shrink-0">
+                      {locale.startsWith('pt') ? 'Menu:' : 'Menu:'}
+                    </span>
+                    <span className="text-xs font-black uppercase text-white truncate flex items-center gap-1.5">
+                      <currentTabMeta.icon size={14} className="text-amber-400 shrink-0" />
+                      {currentTabMeta.label}
+                    </span>
+                    {totalMenuAlerts > 0 && (
+                      <span className="shrink-0 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black tabular-nums">
+                        +{totalMenuAlerts}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 text-[10px] font-black uppercase text-amber-400 shrink-0">
+                    <span>{mobileNavOpen ? (locale.startsWith('pt') ? 'Recolher' : 'Hide') : (locale.startsWith('pt') ? 'Abrir' : 'Open')}</span>
+                    {mobileNavOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  </div>
+                </button>
+              </div>
+
+              {/* Organized Grouped Navigation Dock */}
+              <nav
+                aria-label="Master Navigation"
+                className={`${mobileNavOpen ? 'grid' : 'hidden'} md:grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-stretch`}
+              >
+                {navGroups.map(group => (
+                  <div
+                    key={group.id}
+                    className="bg-slate-900/65 border border-white/10 rounded-2xl p-3 flex flex-col gap-2 min-w-0"
+                  >
+                    <div className="flex items-center gap-2 px-1">
+                      <span className={`w-1.5 h-1.5 rounded-full ${group.dotClass} shrink-0`} />
+                      <span className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-400 truncate">
+                        {group.title}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {group.items.map(tab => {
+                        const isActive = activeTab === tab.id;
+                        const badgeVal = tab.badge || 0;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => selectMasterTab(tab.id)}
+                            className={`relative px-3 py-2 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                              isActive
+                                ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-500/20 font-black'
+                                : 'bg-white/[0.04] text-slate-300 border-white/[0.06] hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            <tab.icon size={14} className="shrink-0" />
+                            <span>{tab.label}</span>
+                            {badgeVal > 0 && (
+                              <span
+                                className={`ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black tabular-nums ${
+                                  tab.badgeColor === 'amber'
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : 'bg-red-600 text-white'
+                                } ${isActive ? 'ring-1 ring-slate-950/30' : ''}`}
+                              >
+                                +{badgeVal}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </nav>
+            </header>
+          );
+        })()}
 
         {pendingUnlockCompanies.length > 0 && (
           <div className="bg-gradient-to-r from-red-600 via-amber-600 to-red-600 p-1 rounded-[2.5rem] shadow-2xl shadow-red-600/40 animate-in fade-in slide-in-from-top-4 duration-500">
@@ -3476,143 +3617,278 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
           </div>
         )}
 
-        {activeTab === 'messages' && (
-          <div className="bg-white/5 border border-white/10 rounded-[3rem] overflow-hidden flex h-[600px] animate-in fade-in">
-             <div className="w-80 border-r border-white/10 flex flex-col bg-slate-950/50">
-               <div className="p-6 border-b border-white/10 flex items-center justify-between">
-                 <h3 className="font-black text-sm uppercase tracking-widest text-slate-400 italic">{t.masterChatConversations}</h3>
-                 {unreadMessagesTotalCount > 0 && (
-                   <span className="px-2.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider animate-pulse border border-red-400 shadow-sm">
-                     +{unreadMessagesTotalCount}
-                   </span>
-                 )}
-               </div>
-               <div className="flex-1 overflow-y-auto no-scrollbar">
-                 {companies.map(comp => { 
-                   const unread = getMessages(comp.id).filter(m => m.senderRole === 'user' && !m.read).length; 
-                   const status = getUserOnlineStatus(comp);
-                   return (
-                     <button 
-                       key={comp.id} 
-                       onClick={() => selectChat(comp.id)} 
-                       className={`w-full p-5 text-left flex items-start gap-4 hover:bg-white/5 border-b border-white/5 ${selectedCompanyId === comp.id ? 'bg-white/10' : ''} relative transition-colors`}
-                     >
-                       <div className="relative shrink-0">
-                         <div className="w-10 h-10 bg-white/10 rounded-xl flex items-center justify-center font-black text-amber-500">
-                           {comp.name?.charAt(0)}
-                         </div>
-                         <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-slate-950 ${status.dotColor}`} />
-                       </div>
-                       <div className="flex-1 min-w-0">
-                         <div className="flex items-center justify-between gap-1">
-                           <p className="font-black text-sm truncate">{comp.name}</p>
-                           {comp.unlockRequested && (
-                             <span className="shrink-0 text-[8px] font-black uppercase bg-red-500 text-white px-1.5 py-0.5 rounded animate-pulse" title="Solicitou Desbloqueio">
-                               🔑 DESBLOQUEIO
-                             </span>
-                           )}
-                         </div>
-                         <p className="text-[10px] text-slate-400 truncate mt-1 flex items-center gap-1">
-                           <span className={`w-1.5 h-1.5 rounded-full ${status.isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-                           {status.isOnline ? 'Online agora' : status.detail}
-                         </p>
-                       </div>
-                       {unread > 0 && (
-                         <span className="shrink-0 relative flex h-5 min-w-[22px] px-1.5 items-center justify-center">
-                           <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                           <span className="relative inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-red-600 text-white items-center justify-center text-[10px] font-black border border-slate-950 animate-pulse">
-                             +{unread}
-                           </span>
-                         </span>
-                       )}
-                     </button>
-                   );
-                 })}
-               </div>
-             </div>
-             <div className="flex-1 flex flex-col bg-slate-900/20">
-               {selectedCompanyId ? (
-                 <>
-                   <div className="p-6 border-b border-white/10 bg-white/5 flex items-center justify-between gap-4">
-                     {(() => {
-                       const activeComp = companies.find(c => c.id === selectedCompanyId);
-                       if (!activeComp) return null;
-                       const status = getUserOnlineStatus(activeComp);
-                       return (
-                         <>
-                           <div className="flex items-center gap-4 min-w-0">
-                             <div className="relative shrink-0">
-                               <div className="w-10 h-10 bg-amber-500 text-slate-950 rounded-xl flex items-center justify-center font-black">
-                                 {activeComp.name?.charAt(0)}
-                               </div>
-                               <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-slate-950 ${status.dotColor}`} />
-                             </div>
-                             <div className="min-w-0">
-                               <p className="font-black italic text-sm truncate">{activeComp.name}</p>
-                               <p className="text-[10px] font-bold text-slate-400 flex items-center gap-1 mt-0.5">
-                                 <span className={`w-1.5 h-1.5 rounded-full ${status.isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-                                 {status.isOnline ? 'Online agora' : status.detail}
-                               </p>
-                             </div>
-                           </div>
-                           <button
-                             onClick={() => {
-                               setShowNotesModal(activeComp);
-                               setNotesTextValue(activeComp.masterNotes || '');
-                             }}
-                             className={`px-3 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
-                               activeComp.masterNotes && activeComp.masterNotes.trim()
-                                 ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-md'
-                                 : 'bg-white/10 text-slate-300 hover:text-white hover:bg-white/20'
-                             }`}
-                             title="Ver / Editar Notas Pessoais deste utilizador"
-                           >
-                             <FileText size={16} />
-                             <span>{activeComp.masterNotes && activeComp.masterNotes.trim() ? "Notas Pessoais 📝" : "+ Nota"}</span>
-                           </button>
-                         </>
-                       );
-                     })()}
-                   </div>
-                   <div className="flex-1 overflow-y-auto p-8 space-y-6 no-scrollbar">
-                     {messages.length === 0 ? (
-                       <div className="h-full flex items-center justify-center text-slate-500 uppercase font-black text-[10px]">{t.supportNoMessages}</div>
-                     ) : (
-                       messages.map(m => {
-                         const masterLang = normalizeChatLang(locale);
-                         const liveTr = masterChatTranslations[`${m.id}::${masterLang}`];
-                         const fallbackTr = (masterLang === 'pt' && m.translatedContent && m.translatedContent !== m.content)
-                           ? m.translatedContent
-                           : m.content;
-                         const displayBody = m.senderRole === 'user' ? (liveTr || fallbackTr) : m.content;
-                         const wasTranslated = m.senderRole === 'user' && displayBody !== m.content;
-                         return (
-                           <div key={m.id} className={`flex ${m.senderRole === 'master' ? 'justify-end' : 'justify-start'}`}>
-                             <div
-                               title={wasTranslated ? m.content : undefined}
-                               className={`max-w-[70%] p-4 rounded-2xl text-sm font-medium ${m.senderRole === 'master' ? 'bg-amber-500 text-slate-950 rounded-tr-none' : 'bg-white/10 text-white rounded-tl-none border border-white/10'}`}
-                             >
-                               {displayBody}
-                             </div>
-                           </div>
-                         );
-                       })
-                     )}
-                     <div ref={chatEndRef} />
-                   </div>
-                   <form onSubmit={handleSendMessage} className="p-6 bg-white/5 border-t border-white/10 flex gap-4">
-                     <input type="text" value={newMessage || ''} onChange={e => setNewMessage(e.target.value)} placeholder={t.supportChatPlaceholder} className="flex-1 bg-white/5 border border-white/10 rounded-2xl px-6 py-4 text-sm font-bold outline-none" />
-                     <button type="submit" disabled={!newMessage.trim()} className="bg-amber-500 text-slate-950 p-4 rounded-2xl hover:scale-110 transition-all disabled:opacity-40">
-                       {isTranslating ? <Loader2 className="animate-spin" /> : <Send />}
-                     </button>
-                   </form>
-                 </>
-               ) : (
-                 <div className="flex-1 flex items-center justify-center opacity-40 uppercase font-black text-xs">{t.masterChatSelectUser}</div>
-               )}
-             </div>
-          </div>
-        )}
+        {activeTab === 'messages' && (() => {
+          const normalizedQuery = chatUserSearch.trim().toLowerCase();
+          const orderedCompanies = [...companies]
+            .filter(c => {
+              if (!normalizedQuery) return true;
+              return (
+                (c.name || '').toLowerCase().includes(normalizedQuery) ||
+                (c.email || '').toLowerCase().includes(normalizedQuery)
+              );
+            })
+            .sort((a, b) => {
+              const unreadA = getMessages(a.id).filter(m => m.senderRole === 'user' && !m.read).length;
+              const unreadB = getMessages(b.id).filter(m => m.senderRole === 'user' && !m.read).length;
+              if (unreadA !== unreadB) return unreadB - unreadA;
+              const onlineA = getUserOnlineStatus(a).isOnline ? 1 : 0;
+              const onlineB = getUserOnlineStatus(b).isOnline ? 1 : 0;
+              if (onlineA !== onlineB) return onlineB - onlineA;
+              return (a.name || '').localeCompare(b.name || '');
+            });
+
+          const activeComp = selectedCompanyId ? companies.find(c => c.id === selectedCompanyId) : null;
+
+          return (
+            <div className="w-full max-w-full bg-white/5 border border-white/10 rounded-3xl lg:rounded-[2.5rem] overflow-hidden flex flex-col lg:flex-row h-[calc(100dvh-13rem)] min-h-[460px] max-h-[740px] animate-in fade-in">
+              {/* Users / Conversations Sidebar */}
+              <div
+                className={`${
+                  selectedCompanyId ? 'hidden lg:flex' : 'flex'
+                } w-full lg:w-80 xl:w-[340px] shrink-0 min-h-0 flex-1 lg:flex-initial border-b lg:border-b-0 lg:border-r border-white/10 flex-col bg-slate-950/60 overflow-hidden`}
+              >
+                <div className="shrink-0 p-4 sm:p-5 border-b border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-black text-xs sm:text-sm uppercase tracking-widest text-slate-300 italic truncate">
+                      {t.masterChatConversations} ({companies.length})
+                    </h3>
+                    {unreadMessagesTotalCount > 0 && (
+                      <span className="shrink-0 px-2.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider border border-red-400 shadow-sm tabular-nums">
+                        +{unreadMessagesTotalCount}
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative flex items-center">
+                    <Search size={14} className="absolute left-3 text-slate-500 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={chatUserSearch}
+                      onChange={e => setChatUserSearch(e.target.value)}
+                      placeholder={locale.startsWith('pt') ? 'Pesquisar utilizador...' : 'Search user...'}
+                      className="w-full min-w-0 bg-white/5 border border-white/10 focus:border-amber-500/60 rounded-xl pl-8 pr-8 py-2 text-xs font-bold text-white placeholder:text-slate-500 outline-none transition-colors"
+                    />
+                    {chatUserSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setChatUserSearch('')}
+                        className="absolute right-2.5 text-slate-400 hover:text-white cursor-pointer"
+                        aria-label="Clear search"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar divide-y divide-white/5">
+                  {orderedCompanies.length === 0 ? (
+                    <div className="p-8 text-center text-xs font-bold uppercase text-slate-500">
+                      {locale.startsWith('pt') ? 'Nenhum utilizador encontrado' : 'No users found'}
+                    </div>
+                  ) : (
+                    orderedCompanies.map(comp => {
+                      const unread = getMessages(comp.id).filter(m => m.senderRole === 'user' && !m.read).length;
+                      const status = getUserOnlineStatus(comp);
+                      const isSelected = selectedCompanyId === comp.id;
+                      return (
+                        <button
+                          key={comp.id}
+                          type="button"
+                          onClick={() => selectChat(comp.id)}
+                          className={`w-full p-3.5 sm:p-4 text-left flex items-center gap-3 hover:bg-white/5 relative transition-colors cursor-pointer ${
+                            isSelected ? 'bg-amber-500/15 border-l-4 border-l-amber-500' : ''
+                          }`}
+                        >
+                          <div className="relative shrink-0">
+                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-black ${
+                              isSelected ? 'bg-amber-500 text-slate-950' : 'bg-white/10 text-amber-500'
+                            }`}>
+                              {comp.name?.charAt(0)}
+                            </div>
+                            <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-slate-950 ${status.dotColor}`} />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <p className="font-black text-sm truncate text-white">{comp.name}</p>
+                              {comp.unlockRequested && (
+                                <span className="shrink-0 text-[8px] font-black uppercase bg-red-500 text-white px-1.5 py-0.5 rounded" title="Solicitou Desbloqueio">
+                                  🔑
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-400 truncate mt-0.5 flex items-center gap-1.5">
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+                              <span className="truncate">{status.isOnline ? 'Online agora' : status.detail}</span>
+                            </p>
+                          </div>
+                          {unread > 0 && (
+                            <span className="shrink-0 inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-red-600 text-white items-center justify-center text-[10px] font-black border border-slate-950 tabular-nums">
+                              +{unread}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Active Conversation Pane */}
+              <div
+                className={`${
+                  selectedCompanyId ? 'flex' : 'hidden lg:flex'
+                } flex-1 min-w-0 min-h-0 flex-col bg-slate-900/30 overflow-hidden`}
+              >
+                {selectedCompanyId && activeComp ? (
+                  <>
+                    <div className="shrink-0 p-3.5 sm:p-5 border-b border-white/10 bg-white/5 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCompanyId(null)}
+                          className="lg:hidden shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-black uppercase cursor-pointer transition-colors"
+                        >
+                          <ArrowLeft size={15} />
+                          <span>{locale.startsWith('pt') ? 'Utilizadores' : 'Users'}</span>
+                        </button>
+
+                        {(() => {
+                          const status = getUserOnlineStatus(activeComp);
+                          return (
+                            <>
+                              <div className="relative shrink-0">
+                                <div className="w-9 h-9 sm:w-10 sm:h-10 bg-amber-500 text-slate-950 rounded-xl flex items-center justify-center font-black">
+                                  {activeComp.name?.charAt(0)}
+                                </div>
+                                <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-slate-950 ${status.dotColor}`} />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="font-black italic text-sm truncate text-white">{activeComp.name}</p>
+                                <p className="text-[10px] font-bold text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+                                  <span className="truncate">{status.isOnline ? 'Online agora' : status.detail}</span>
+                                </p>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 max-w-full">
+                        <select
+                          aria-label={locale.startsWith('pt') ? 'Trocar utilizador' : 'Switch user'}
+                          value={selectedCompanyId}
+                          onChange={(e) => {
+                            if (e.target.value) selectChat(e.target.value);
+                          }}
+                          className="max-w-[140px] sm:max-w-[190px] min-w-0 bg-slate-950/90 border border-white/15 focus:border-amber-500 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-200 outline-none cursor-pointer truncate"
+                        >
+                          {companies.map(c => {
+                            const unread = getMessages(c.id).filter(m => m.senderRole === 'user' && !m.read).length;
+                            return (
+                              <option key={c.id} value={c.id} className="bg-slate-900 text-white">
+                                {c.name}{unread > 0 ? ` (+${unread})` : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowNotesModal(activeComp);
+                            setNotesTextValue(activeComp.masterNotes || '');
+                          }}
+                          className={`px-3 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+                            activeComp.masterNotes && activeComp.masterNotes.trim()
+                              ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-md'
+                              : 'bg-white/10 text-slate-300 hover:text-white hover:bg-white/20'
+                          }`}
+                          title="Ver / Editar Notas Pessoais deste utilizador"
+                        >
+                          <FileText size={15} />
+                          <span className="hidden sm:inline">
+                            {activeComp.masterNotes && activeComp.masterNotes.trim() ? 'Notas 📝' : '+ Nota'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleClearChat(activeComp.id)}
+                          className="p-2 rounded-xl bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-white/10 transition-colors cursor-pointer shrink-0"
+                          title={locale.startsWith('pt') ? 'Limpar conversa' : 'Clear chat'}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      ref={chatMessagesContainerRef}
+                      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-4 no-scrollbar"
+                    >
+                      {messages.length === 0 ? (
+                        <div className="h-full flex items-center justify-center text-slate-500 uppercase font-black text-[10px]">
+                          {t.supportNoMessages}
+                        </div>
+                      ) : (
+                        messages.map(m => {
+                          const masterLang = normalizeChatLang(locale);
+                          const liveTr = masterChatTranslations[`${m.id}::${masterLang}`];
+                          const fallbackTr = (masterLang === 'pt' && m.translatedContent && m.translatedContent !== m.content)
+                            ? m.translatedContent
+                            : m.content;
+                          const displayBody = m.senderRole === 'user' ? (liveTr || fallbackTr) : m.content;
+                          const wasTranslated = m.senderRole === 'user' && displayBody !== m.content;
+                          return (
+                            <div key={m.id} className={`flex min-w-0 ${m.senderRole === 'master' ? 'justify-end' : 'justify-start'}`}>
+                              <div
+                                title={wasTranslated ? m.content : undefined}
+                                className={`max-w-[85%] sm:max-w-[75%] min-w-0 break-words [overflow-wrap:anywhere] whitespace-pre-wrap p-3.5 sm:p-4 rounded-2xl text-sm font-medium ${
+                                  m.senderRole === 'master'
+                                    ? 'bg-amber-500 text-slate-950 rounded-tr-none'
+                                    : 'bg-white/10 text-white rounded-tl-none border border-white/10'
+                                }`}
+                              >
+                                {displayBody}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                      <div ref={chatEndRef} />
+                    </div>
+
+                    <form
+                      onSubmit={handleSendMessage}
+                      className="shrink-0 p-3 sm:p-5 bg-white/5 border-t border-white/10 flex items-center gap-2.5 sm:gap-3 min-w-0"
+                    >
+                      <input
+                        type="text"
+                        value={newMessage || ''}
+                        onChange={e => setNewMessage(e.target.value)}
+                        placeholder={t.supportChatPlaceholder}
+                        className="flex-1 min-w-0 w-full bg-white/5 border border-white/10 focus:border-amber-500/60 rounded-2xl px-4 sm:px-5 py-3.5 text-sm font-bold outline-none transition-colors"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!newMessage.trim()}
+                        className="shrink-0 bg-amber-500 text-slate-950 p-3.5 sm:p-4 rounded-2xl hover:bg-amber-400 active:scale-95 transition-all disabled:opacity-40 cursor-pointer"
+                      >
+                        {isTranslating ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <div className="flex-1 flex flex-col items-center justify-center p-8 text-center opacity-50 gap-3">
+                    <MessageSquare size={36} className="text-slate-500" />
+                    <p className="uppercase font-black text-xs tracking-widest">{t.masterChatSelectUser}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {activeTab === 'store' && (
           <div className="bg-white/5 border border-white/10 rounded-[3rem] overflow-hidden animate-in fade-in">
