@@ -281,12 +281,15 @@ async function saveSubscriptionToSupabase(
   const createdIso = record.createdAt || nowIso;
   const updatedIso = record.updatedAt || nowIso;
 
+  const isMasterMeta =
+    String(record.companyId || '').toLowerCase() === 'master' ||
+    String(record.role || '').toLowerCase() === 'master';
   const metaPayload = {
     companyId: record.companyId || 'guest',
     plan: record.plan || 'free',
     email: record.email || '',
     role: record.role || (record.companyId === 'master' ? 'master' : 'user'),
-    phone: record.phone || '',
+    phone: isMasterMeta ? '' : (record.phone || ''),
     name: record.name || record.companyName || '',
     locale: record.locale || 'pt-PT',
     createdAt: createdIso,
@@ -565,11 +568,12 @@ function parseSubRows(data: any[]): { web: any[], fcm: any[] } {
     const email = row.email || meta.email || "";
     const rawRole = (row.role && row.role !== 'guest') ? row.role : (meta.role && meta.role !== 'guest' ? meta.role : (row.role || meta.role));
     const role = rawRole || (companyId === 'master' ? 'master' : 'user');
-    const phone = row.phone || meta.phone || "";
+    const isMasterRow = String(companyId).toLowerCase() === 'master' || String(role).toLowerCase() === 'master';
+    const phone = isMasterRow ? "" : (row.phone || meta.phone || "");
     const name = row.name || row.company_name || row.companyName || meta.name || "";
     const locale = row.locale || meta.locale || "";
-    const createdAt = row.created_at || meta.createdAt || new Date().toISOString();
-    const updatedAt = row.updated_at || meta.updatedAt || createdAt;
+    const createdAt = row.created_at || meta.created_at || meta.createdAt || new Date().toISOString();
+    const updatedAt = row.updated_at || meta.updated_at || meta.updatedAt || createdAt;
 
     if (row.token) {
       fcm.push({
@@ -633,9 +637,34 @@ function loadLocalSubscriptions(): { web: any[], fcm: any[] } {
   return { web, fcm };
 }
 
+function getFcmDevicePrefix(token?: string): string {
+  if (!token || typeof token !== 'string') return '';
+  const idx = token.indexOf(':');
+  return (idx > 0 ? token.slice(0, idx) : token).trim();
+}
+
+function getSubRecordTime(r: any): number {
+  const t = new Date(r?.updatedAt || r?.createdAt || r?.updated_at || r?.created_at || 0).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
 function mergeSubRecord(primary: any, secondary: any) {
   if (!primary) return secondary;
   if (!secondary) return primary;
+
+  const primaryTime = getSubRecordTime(primary);
+  const secondaryTime = getSubRecordTime(secondary);
+  const newer = primaryTime >= secondaryTime ? primary : secondary;
+  const older = primaryTime >= secondaryTime ? secondary : primary;
+
+  const compNew = String(newer.companyId || newer.company_id || '').trim();
+  const compOld = String(older.companyId || older.company_id || '').trim();
+  const compNewLower = compNew.toLowerCase();
+  const compOldLower = compOld.toLowerCase();
+
+  const distinctIdentities =
+    Boolean(compNewLower && compNewLower !== 'guest' && compOldLower && compOldLower !== 'guest' && compNewLower !== compOldLower);
+
   const pickCompanyId = (a?: string, b?: string) =>
     (a && a !== 'guest') ? a : ((b && b !== 'guest') ? b : (a || b || 'guest'));
   const pickPlan = (a?: string, b?: string) =>
@@ -643,26 +672,108 @@ function mergeSubRecord(primary: any, secondary: any) {
   const pickRole = (a?: string, b?: string, compId?: string) =>
     (a && a !== 'guest') ? a : ((b && b !== 'guest') ? b : (a || b || (compId === 'master' ? 'master' : 'user')));
 
-  const primaryTime = new Date(primary?.updatedAt || primary?.createdAt || 0).getTime() || 0;
-  const secondaryTime = new Date(secondary?.updatedAt || secondary?.createdAt || 0).getTime() || 0;
-  const mergedLocale = primaryTime >= secondaryTime
-    ? (primary.locale || secondary.locale || "")
-    : (secondary.locale || primary.locale || "");
+  const mergedCompanyId = distinctIdentities ? compNew : pickCompanyId(newer.companyId, older.companyId);
+  const isMergedMaster = mergedCompanyId.toLowerCase() === 'master';
 
-  const mergedCompanyId = pickCompanyId(primary.companyId, secondary.companyId);
+  const mergedLocale = distinctIdentities
+    ? (newer.locale || "")
+    : (newer.locale || older.locale || "");
+
+  const mergedPhone = isMergedMaster
+    ? ""
+    : (distinctIdentities ? (newer.phone || "") : (newer.phone || older.phone || ""));
+
   return {
-    ...secondary,
-    ...primary,
+    ...older,
+    ...newer,
     companyId: mergedCompanyId,
-    plan: pickPlan(primary.plan, secondary.plan),
-    email: primary.email || secondary.email || "",
-    role: pickRole(primary.role, secondary.role, mergedCompanyId),
-    phone: primary.phone || secondary.phone || "",
-    name: primary.name || secondary.name || "",
+    plan: distinctIdentities ? (newer.plan || "free") : pickPlan(newer.plan, older.plan),
+    email: distinctIdentities ? (newer.email || "") : (newer.email || older.email || ""),
+    role: distinctIdentities ? (newer.role || (isMergedMaster ? 'master' : 'user')) : pickRole(newer.role, older.role, mergedCompanyId),
+    phone: mergedPhone,
+    name: distinctIdentities ? (newer.name || "") : (newer.name || older.name || ""),
     locale: mergedLocale,
-    createdAt: primary.createdAt || secondary.createdAt,
-    updatedAt: primary.updatedAt || secondary.updatedAt
+    createdAt: older.createdAt || newer.createdAt,
+    updatedAt: newer.updatedAt || older.updatedAt
   };
+}
+
+function dedupeFcmListByDevice(list: any[]): { unique: any[]; obsoleteTokens: string[] } {
+  const byPrefix = new Map<string, any>();
+  const allTokensForPrefix = new Map<string, Set<string>>();
+
+  (list || []).forEach((sub) => {
+    if (!sub || !sub.token) return;
+    const prefix = getFcmDevicePrefix(sub.token) || sub.token;
+    const tokenSet = allTokensForPrefix.get(prefix) || new Set<string>();
+    tokenSet.add(sub.token);
+    allTokensForPrefix.set(prefix, tokenSet);
+
+    const prev = byPrefix.get(prefix);
+    if (!prev) {
+      byPrefix.set(prefix, sub);
+      return;
+    }
+
+    const subTime = getSubRecordTime(sub);
+    const prevTime = getSubRecordTime(prev);
+    if (subTime > prevTime) {
+      byPrefix.set(prefix, sub);
+    } else if (subTime === prevTime) {
+      const subComp = String(sub.companyId || '').toLowerCase();
+      const prevComp = String(prev.companyId || '').toLowerCase();
+      const subScore = (subComp && subComp !== 'guest' ? 2 : 0) + (sub.locale ? 1 : 0);
+      const prevScore = (prevComp && prevComp !== 'guest' ? 2 : 0) + (prev.locale ? 1 : 0);
+      if (subScore > prevScore) {
+        byPrefix.set(prefix, sub);
+      }
+    }
+  });
+
+  const unique = Array.from(byPrefix.values());
+  const activeTokens = new Set(unique.map((u) => u.token));
+  const obsoleteTokens: string[] = [];
+  allTokensForPrefix.forEach((set) => {
+    set.forEach((tok) => {
+      if (!activeTokens.has(tok)) obsoleteTokens.push(tok);
+    });
+  });
+
+  return { unique, obsoleteTokens };
+}
+
+async function pruneObsoleteFcmTokens(obsoleteTokens: string[]) {
+  if (!obsoleteTokens || obsoleteTokens.length === 0) return;
+  const obsoleteSet = new Set(obsoleteTokens);
+
+  try {
+    const fcmSubFile = path.join(process.cwd(), "fcm_subscriptions.json");
+    if (fs.existsSync(fcmSubFile)) {
+      const disk = JSON.parse(fs.readFileSync(fcmSubFile, "utf8"));
+      if (Array.isArray(disk)) {
+        const filtered = disk.filter((s) => s?.token && !obsoleteSet.has(s.token));
+        if (filtered.length !== disk.length) {
+          fs.writeFileSync(fcmSubFile, JSON.stringify(filtered, null, 2), "utf8");
+        }
+      }
+    }
+  } catch {}
+
+  if (cachedPushSubs?.fcm?.length) {
+    cachedPushSubs.fcm = cachedPushSubs.fcm.filter((s) => s?.token && !obsoleteSet.has(s.token));
+  }
+
+  if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      for (let i = 0; i < obsoleteTokens.length; i += 50) {
+        const chunk = obsoleteTokens.slice(i, i + 50);
+        await supabase.from("push_subscriptions").delete().in("id", chunk);
+      }
+      console.log(`[FCM Prefix Prune] Removidos ${obsoleteTokens.length} tokens FCM obsoletos do mesmo dispositivo.`);
+    } catch (e: any) {
+      console.warn("[FCM Prefix Prune Warn]:", e?.message || e);
+    }
+  }
 }
 
 // Helper resiliente para sincronizar subscrições do Supabase em background ou sob demanda
@@ -2053,7 +2164,13 @@ async function startServer() {
         fcmMap.set(s.token, prev ? mergeSubRecord(s, prev) : s);
       });
 
-      const uniqueFcm = Array.from(fcmMap.values()).map(s => ({
+      const { unique: dedupedFcm, obsoleteTokens } = dedupeFcmListByDevice(Array.from(fcmMap.values()));
+      if (obsoleteTokens.length > 0) {
+        void pruneObsoleteFcmTokens(obsoleteTokens);
+      }
+
+      const uniqueFcm = dedupedFcm.map(s => ({
+        tokenPrefix: String(s.token || '').slice(0, 18),
         companyId: s.companyId,
         plan: s.plan,
         role: s.role || (s.companyId === 'master' ? 'master' : 'user'),
@@ -2065,9 +2182,11 @@ async function startServer() {
         updatedAt: s.updatedAt
       }));
 
-      const masterCount = uniqueWeb.filter(s => s.role === 'master' || s.companyId === 'master' || s.plan === 'master').length;
-      const clientCount = uniqueWeb.filter(s => s.role === 'client' || (s.phone && s.role !== 'master' && !String(s.companyId || '').startsWith('comp_'))).length;
-      const userCount = uniqueWeb.filter(s => s.role !== 'master' && s.companyId !== 'master' && s.plan !== 'master' && s.role !== 'client').length;
+      const isMasterRecord = (s: any) =>
+        s.role === 'master' || s.companyId === 'master' || (s.plan === 'master' && s.role !== 'user');
+      const masterCount = uniqueWeb.filter(isMasterRecord).length;
+      const clientCount = uniqueWeb.filter(s => s.role === 'client' || (s.phone && !isMasterRecord(s) && !String(s.companyId || '').startsWith('comp_'))).length;
+      const userCount = uniqueWeb.filter(s => !isMasterRecord(s) && s.role !== 'client').length;
 
       res.json({
         success: true,
@@ -2079,7 +2198,8 @@ async function startServer() {
           clients: clientCount
         },
         dbDiagnostic: lastPushDbStatus,
-        subscribers: uniqueWeb.slice(-50)
+        subscribers: uniqueWeb.slice(-50),
+        fcmSubscribers: uniqueFcm.slice(-50)
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
@@ -2116,17 +2236,19 @@ async function startServer() {
 
     // Preservar dados de utilizador registado apenas quando estiver na landing ('guest') ou for a mesma empresa/conta
     const isGuestIncoming = !companyId || companyId === 'guest';
+    const isMasterIncoming = String(companyId || '').toLowerCase() === 'master' || String(role || '').toLowerCase() === 'master';
     const oldCompId = oldSub?.companyId ? String(oldSub.companyId) : '';
     const sameIdentity = !oldCompId || oldCompId === 'guest' || oldCompId.toLowerCase() === String(companyId || '').toLowerCase();
-    const preserveOld = isGuestIncoming || sameIdentity;
+    const preserveOld = (isGuestIncoming && oldCompId.toLowerCase() !== 'master') || sameIdentity;
 
     const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
-    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' ? oldCompId : (companyId || "guest"));
+    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' && oldCompId.toLowerCase() !== 'master' ? oldCompId : (companyId || "guest"));
+    const isFinalMaster = String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming;
     const finalPlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
-    const finalPhone = phone || (preserveOld ? oldSub?.phone : "") || "";
+    const finalPhone = isFinalMaster ? "" : (phone || (preserveOld ? oldSub?.phone : "") || "");
     const finalRole = (role && role !== 'guest') ? role : (preserveOld && oldSub?.role && oldSub.role !== 'guest' ? oldSub.role : (finalCompanyId === 'master' || finalPlan === 'master' ? 'master' : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : (role || 'user'))));
     const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
-    const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (oldSub?.locale || "pt-PT");
+    const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (preserveOld && oldSub?.locale ? oldSub.locale : "pt-PT");
     const createdAt = oldSub?.createdAt || new Date().toISOString();
     const updatedAt = new Date().toISOString();
 
@@ -2239,24 +2361,31 @@ async function startServer() {
       knownFcm = (await fetchSubscriptionsFromSupabase()).fcm;
     }
 
+    const devicePrefix = getFcmDevicePrefix(token);
+    const samePrefixOld = knownFcm
+      .filter((sub) => sub?.token && sub.token !== token && devicePrefix && getFcmDevicePrefix(sub.token) === devicePrefix)
+      .sort((a, b) => getSubRecordTime(b) - getSubRecordTime(a))[0] || null;
+
     const existingIndex = subscriptions.findIndex(sub => sub?.token === token);
     const oldSubDisk = existingIndex > -1 ? subscriptions[existingIndex] : null;
-    const oldSubCloud = knownFcm.find(sub => sub?.token === token) || null;
+    const oldSubCloud = knownFcm.find(sub => sub?.token === token) || samePrefixOld || null;
     const oldSub = (oldSubDisk || oldSubCloud) ? mergeSubRecord(oldSubDisk, oldSubCloud) : null;
 
     // Preservar dados de utilizador registado apenas quando estiver na landing ('guest') ou for a mesma empresa/conta
     const isGuestIncoming = !companyId || companyId === 'guest';
+    const isMasterIncoming = String(companyId || '').toLowerCase() === 'master' || String(role || '').toLowerCase() === 'master';
     const oldCompId = oldSub?.companyId ? String(oldSub.companyId) : '';
     const sameIdentity = !oldCompId || oldCompId === 'guest' || oldCompId.toLowerCase() === String(companyId || '').toLowerCase();
-    const preserveOld = isGuestIncoming || sameIdentity;
+    const preserveOld = (isGuestIncoming && oldCompId.toLowerCase() !== 'master') || sameIdentity;
 
     const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
-    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' ? oldCompId : (companyId || "guest"));
+    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' && oldCompId.toLowerCase() !== 'master' ? oldCompId : (companyId || "guest"));
+    const isFinalMaster = String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming;
     const finalPlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
-    const finalPhone = phone || (preserveOld ? oldSub?.phone : "") || "";
+    const finalPhone = isFinalMaster ? "" : (phone || (preserveOld ? oldSub?.phone : "") || "");
     const finalRole = (role && role !== 'guest') ? role : (preserveOld && oldSub?.role && oldSub.role !== 'guest' ? oldSub.role : (finalCompanyId === 'master' || finalPlan === 'master' ? 'master' : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : (role || 'user'))));
     const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
-    const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (oldSub?.locale || "pt-PT");
+    const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (preserveOld && oldSub?.locale ? oldSub.locale : "pt-PT");
     const createdAt = oldSub?.createdAt || new Date().toISOString();
     const updatedAt = new Date().toISOString();
 
@@ -2273,15 +2402,33 @@ async function startServer() {
       createdAt
     };
 
-    if (existingIndex > -1) {
-      subscriptions[existingIndex] = newRecord;
-    } else {
-      subscriptions.push(newRecord);
-    }
+    // Garantir apenas 1 token FCM ativo por dispositivo (prefixo), removendo tokens anteriores obsoletos
+    const obsoletePrefixTokens: string[] = [];
+    subscriptions = subscriptions.filter((sub) => {
+      if (!sub?.token) return false;
+      if (sub.token === token) return false;
+      if (devicePrefix && getFcmDevicePrefix(sub.token) === devicePrefix) {
+        obsoletePrefixTokens.push(sub.token);
+        return false;
+      }
+      return true;
+    });
+    knownFcm.forEach((sub) => {
+      if (sub?.token && sub.token !== token && devicePrefix && getFcmDevicePrefix(sub.token) === devicePrefix) {
+        if (!obsoletePrefixTokens.includes(sub.token)) obsoletePrefixTokens.push(sub.token);
+      }
+    });
+    subscriptions.push(newRecord);
 
     try {
       fs.writeFileSync(fcmSubFile, JSON.stringify(subscriptions, null, 2), "utf8");
+      if (cachedPushSubs?.fcm && devicePrefix) {
+        cachedPushSubs.fcm = cachedPushSubs.fcm.filter((s) => s?.token === token || getFcmDevicePrefix(s?.token) !== devicePrefix);
+      }
       updateSubCacheImmediate(undefined, newRecord);
+      if (obsoletePrefixTokens.length > 0) {
+        void pruneObsoleteFcmTokens(obsoletePrefixTokens);
+      }
       console.log(`[FCM Push] Registered/Updated token for: ${finalCompanyId} | Role: ${finalRole} | Locale: ${finalLocale} | Email: ${finalEmail || 'none'} | Plan: ${finalPlan}`);
     } catch (dbErr: any) {
       console.error("Failed to write FCM subscriptions to disk", dbErr);
@@ -2464,9 +2611,14 @@ async function startServer() {
         ]);
       } catch {}
 
+      const isMasterQuery = companyId === 'master';
       const matchesUser = (sub: any) => {
         if (!sub || !sub.locale) return false;
         const cId = String(sub.companyId || sub.company_id || '').trim().toLowerCase();
+        const roleLower = String(sub.role || '').trim().toLowerCase();
+        if (!isMasterQuery && (cId === 'master' || roleLower === 'master')) {
+          return false;
+        }
         const em = String(sub.email || '').trim().toLowerCase();
         const ph = String(sub.phone || '').replace(/\D/g, '');
         const matchesPhone = phone.length >= 6 && ph.length >= 6 && (ph === phone || ph.endsWith(phone) || phone.endsWith(ph));
@@ -2475,8 +2627,8 @@ async function startServer() {
 
       const matchingSubs = [...currentSubs.web, ...currentSubs.fcm].filter(matchesUser);
       matchingSubs.sort((a, b) => {
-        const ta = new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
-        const tb = new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
+        const ta = getSubRecordTime(a);
+        const tb = getSubRecordTime(b);
         return tb - ta;
       });
 
@@ -2544,25 +2696,23 @@ async function startServer() {
 
     // --- PARTE A: Web Push padrão (VAPID) ---
     const dedupeWebSubs = (list: any[]) => {
-      const unique: any[] = [];
-      const seen = new Set<string>();
+      const byEndpoint = new Map<string, any>();
       list.forEach(sub => {
-        if (sub && sub.subscription && sub.subscription.endpoint && !seen.has(sub.subscription.endpoint)) {
-          seen.add(sub.subscription.endpoint);
-          unique.push(sub);
+        const ep = sub?.subscription?.endpoint;
+        if (!ep) return;
+        const prev = byEndpoint.get(ep);
+        if (!prev || getSubRecordTime(sub) >= getSubRecordTime(prev)) {
+          byEndpoint.set(ep, prev ? mergeSubRecord(sub, prev) : sub);
         }
       });
-      return unique;
+      return Array.from(byEndpoint.values());
     };
 
+    const obsoletePrefixFcmTokens: string[] = [];
     const dedupeFcmSubs = (list: any[]) => {
-      const unique: any[] = [];
-      const seen = new Set<string>();
-      list.forEach(sub => {
-        if (sub && sub.token && !seen.has(sub.token)) {
-          seen.add(sub.token);
-          unique.push(sub);
-        }
+      const { unique, obsoleteTokens } = dedupeFcmListByDevice(list);
+      obsoleteTokens.forEach((t) => {
+        if (!obsoletePrefixFcmTokens.includes(t)) obsoletePrefixFcmTokens.push(t);
       });
       return unique;
     };
@@ -2788,8 +2938,8 @@ async function startServer() {
       }
     };
     const omitRedundantPt = sourceLang !== 'auto' && sourceCode === 'pt';
-    const serializedWebTranslations = serializeTranslationsFor(omitRedundantPt, 3000);
-    const serializedFcmTranslations = serializeTranslationsFor(omitRedundantPt, 2500);
+    const serializedWebTranslations = serializeTranslationsFor(omitRedundantPt, 2600);
+    const serializedFcmTranslations = serializeTranslationsFor(omitRedundantPt, 1600);
 
     console.log(`[PWA Push Dispatch] Alvo '${targetAudience}': ${filteredWeb.length} WebPush e ${filteredFcm.length} FCM destinatários | Idiomas traduzidos: ${Array.from(translatedLangSet).join(', ')}.`);
 
@@ -2930,21 +3080,10 @@ async function startServer() {
       invalidateSubCache();
     }
 
-    // Pruning assíncrono de FCM Tokens inativos
-    if (fcmTokensToRemove.length > 0) {
-      const fcmSubFile = path.join(process.cwd(), "fcm_subscriptions.json");
-      const activeFcm = uniqueFcmSubs.filter(sub => !fcmTokensToRemove.includes(sub.token));
-      try {
-        fs.writeFileSync(fcmSubFile, JSON.stringify(activeFcm, null, 2), "utf8");
-      } catch (dbErr) {
-        console.error("Failed to prune inactive FCM tokens", dbErr);
-      }
-
-      if (process.env.SUPABASE_URL) {
-        for (const token of fcmTokensToRemove) {
-          supabase.from("push_subscriptions").delete().eq("id", token).then(() => {}, () => {});
-        }
-      }
+    // Pruning assíncrono de FCM Tokens inativos ou obsoletos do mesmo aparelho
+    const allFcmToPrune = Array.from(new Set([...fcmTokensToRemove, ...obsoletePrefixFcmTokens]));
+    if (allFcmToPrune.length > 0) {
+      await pruneObsoleteFcmTokens(allFcmToPrune);
       invalidateSubCache();
     }
 

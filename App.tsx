@@ -582,7 +582,7 @@ const App: React.FC = () => {
       const role = isMaster ? "master" : (isClient ? "client" : "user");
       const email = isMaster ? getActiveMasterEmail() : (currentUser?.email || "");
       const name = isMaster ? "Master Admin" : (isClient && clientSessionPhone ? `Cliente (${clientSessionPhone})` : (currentUser?.name || currentUser?.companyName || ""));
-      const phone = isClient ? clientSessionPhone : (currentUser?.phone || currentUser?.contactPhone || "");
+      const phone = isMaster ? "" : (isClient ? clientSessionPhone : (currentUser?.phone || currentUser?.contactPhone || ""));
 
       const permission = await Notification.requestPermission();
       setNotificationPermission(permission);
@@ -653,16 +653,17 @@ const App: React.FC = () => {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       const pushLocaleToActiveSw = () => {
         const activeLoc = resolveDeviceLocale(localeRef.current);
-        void persistSwDeviceLocale(activeLoc);
-        const u = currentUserRef.current;
         const v = viewRef.current;
+        void persistSwDeviceLocale(activeLoc, { preserveNonPtIfPt: v === 'master' });
+        const u = currentUserRef.current;
         let cachedFcm = '';
         try { cachedFcm = localStorage.getItem('atrios_fcm_token') || ''; } catch {}
         void syncPushLocale(activeLoc, {
           fcmToken: cachedFcm || undefined,
           companyId: v === 'master' ? 'master' : u?.id,
+          role: v === 'master' ? 'master' : u?.role,
           email: v === 'master' ? (u?.email || getActiveMasterEmail()) : u?.email,
-          phone: u?.phone || u?.contactPhone
+          phone: v === 'master' ? '' : (u?.phone || u?.contactPhone)
         });
       };
 
@@ -939,24 +940,32 @@ const App: React.FC = () => {
             try {
               const translateField = async (txt: string) => {
                 if (!txt || !txt.trim()) return txt;
-                const resp = await fetch('/api/translate', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    text: txt,
-                    sourceLang: srcLang,
-                    targetLang: shortLang,
-                    context: 'notification'
-                  })
-                });
-                if (!resp.ok) return txt;
-                const json = await resp.json();
-                return json?.translatedText?.trim() || txt;
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 5000);
+                try {
+                  const resp = await fetch('/api/translate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      text: txt,
+                      sourceLang: srcLang,
+                      targetLang: shortLang,
+                      context: 'notification'
+                    }),
+                    signal: controller.signal
+                  });
+                  if (!resp.ok) return txt;
+                  const json = await resp.json();
+                  if (json?.engine === 'fallback') return txt;
+                  return json?.translatedText?.trim() || txt;
+                } finally {
+                  clearTimeout(timer);
+                }
               };
 
               const [trTitle, trBody] = await Promise.race([
                 Promise.all([translateField(rawTitle), translateField(rawBody)]),
-                new Promise<[string, string]>((resolve) => setTimeout(() => resolve([rawTitle, rawBody]), 2500))
+                new Promise<[string, string]>((resolve) => setTimeout(() => resolve([rawTitle, rawBody]), 5500))
               ]);
               return { displayTitle: trTitle, displayBody: trBody };
             } catch {
@@ -1165,9 +1174,11 @@ const App: React.FC = () => {
         : (isClient
             ? (clientSessionPhone ? `Cliente (${clientSessionPhone})` : 'Cliente')
             : (currentUser?.name || currentUser?.companyName || effectiveUser?.name || 'Visitante'));
-      const uPhone = isClient
-        ? clientSessionPhone
-        : (currentUser?.phone || currentUser?.contactPhone || effectiveUser?.phone || '');
+      const uPhone = isMaster
+        ? ''
+        : (isClient
+            ? clientSessionPhone
+            : (currentUser?.phone || currentUser?.contactPhone || effectiveUser?.phone || ''));
 
       const effectiveLocale = (() => {
         try {
@@ -1176,7 +1187,7 @@ const App: React.FC = () => {
         } catch {}
         return localeRef.current || locale || 'pt-PT';
       })();
-      void persistSwDeviceLocale(effectiveLocale);
+      void persistSwDeviceLocale(effectiveLocale, { preserveNonPtIfPt: isMaster });
 
       if (fcmToken) {
         fetch('/api/push/fcm-subscribe', {

@@ -3251,7 +3251,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             )}
 
             {/* Módulo de Atualização Remota Global OTA (Sem Reinstalar) */}
-            <MasterAppUpdateManager />
+            <MasterAppUpdateManager locale={locale} />
 
             <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
               <div className="bg-white/5 border border-white/10 p-8 rounded-[2.5rem] shadow-xl">

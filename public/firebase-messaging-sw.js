@@ -1,6 +1,6 @@
-// Service Worker Unificado para Átrios App (v1.3.12)
+// Service Worker Unificado para Átrios App (v1.3.13)
 // Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
-const SW_VERSION = '1.3.12';
+const SW_VERSION = '1.3.13';
 
 const TAG_DEDUP_WINDOW_MS = 60000;
 const CONTENT_DEDUP_WINDOW_MS = 2500;
@@ -401,7 +401,7 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
   }
 
   // 3. Tradução de contingência direta em segundo plano pelo Service Worker para garantir idioma do dispositivo
-  const srcLang = data?.sourceLang || (serverTranslated ? payloadTarget : '') || 'pt';
+  const srcLang = (serverTranslated && payloadTarget) ? payloadTarget : (data?.sourceLang || 'pt');
   const [finalTitle, finalBody] = await Promise.race([
     Promise.all([
       translateFieldInSw(rawTitle, srcLang, shortLang),

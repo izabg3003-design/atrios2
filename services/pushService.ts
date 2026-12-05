@@ -178,7 +178,8 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
     }
 
     const activeDeviceLocale = resolveDeviceLocale(metadata.locale);
-    void persistSwDeviceLocale(activeDeviceLocale);
+    const isMasterMeta = metadata.role === 'master' || metadata.companyId === 'master';
+    void persistSwDeviceLocale(activeDeviceLocale, { preserveNonPtIfPt: isMasterMeta });
 
     // 1. Web Push (VAPID) registration — always verified against server VAPID publicKey
     if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
@@ -344,9 +345,53 @@ export async function requestPushPermissionAndRegister(metadata: PushSubscriptio
  * Persists the user's chosen language directly for the Service Worker (IndexedDB + CacheStorage + postMessage)
  * so background notifications received while the app is closed always resolve the chosen language.
  */
-export async function persistSwDeviceLocale(locale: string): Promise<void> {
+export async function persistSwDeviceLocale(
+  locale: string,
+  options: { preserveNonPtIfPt?: boolean } = {}
+): Promise<void> {
   if (typeof window === 'undefined' || !locale || !locale.trim()) return;
   const cleanLocale = locale.trim();
+
+  if (options.preserveNonPtIfPt && cleanLocale.toLowerCase().startsWith('pt')) {
+    try {
+      if ('indexedDB' in window) {
+        const existingLoc = await new Promise<string>((resolve) => {
+          try {
+            const req = indexedDB.open('atrios_sw_prefs', 1);
+            req.onupgradeneeded = (e: any) => {
+              try {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains('prefs')) db.createObjectStore('prefs');
+              } catch {}
+            };
+            req.onsuccess = (e: any) => {
+              try {
+                const db = e.target.result;
+                const getReq = db.transaction('prefs', 'readonly').objectStore('prefs').get('locale');
+                getReq.onsuccess = () => {
+                  const val = typeof getReq.result === 'string' ? getReq.result.trim() : '';
+                  try { db.close(); } catch {}
+                  resolve(val);
+                };
+                getReq.onerror = () => {
+                  try { db.close(); } catch {}
+                  resolve('');
+                };
+              } catch {
+                resolve('');
+              }
+            };
+            req.onerror = () => resolve('');
+          } catch {
+            resolve('');
+          }
+        });
+        if (existingLoc && !existingLoc.toLowerCase().startsWith('pt')) {
+          return;
+        }
+      }
+    } catch {}
+  }
 
   // 1. IndexedDB (sobrevive ao encerramento do app e limpezas de CacheStorage OTA)
   try {
@@ -417,7 +462,8 @@ export async function syncPushLocale(
   if (typeof window === 'undefined' || !locale) return;
 
   // Persistir imediatamente no SW mesmo antes da sincronização de rede ou permissão de push
-  void persistSwDeviceLocale(locale);
+  const isMasterMeta = metadata.role === 'master' || metadata.companyId === 'master';
+  void persistSwDeviceLocale(locale, { preserveNonPtIfPt: isMasterMeta });
 
   try {
     let endpoint = '';
@@ -637,7 +683,7 @@ export async function translateSystemNotificationPair(
     if (cache[cKey]) return cache[cKey];
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
+      const timer = setTimeout(() => controller.abort(), 5500);
       const resp = await fetch('/api/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -666,7 +712,7 @@ export async function translateSystemNotificationPair(
   try {
     const [finalTitle, finalBody] = await Promise.race([
       Promise.all([translateField(title, titleKey), translateField(body, bodyKey)]),
-      new Promise<[string, string]>((resolve) => setTimeout(() => resolve([title, body]), 2600))
+      new Promise<[string, string]>((resolve) => setTimeout(() => resolve([title, body]), 6000))
     ]);
     return { title: finalTitle, body: finalBody };
   } catch {
@@ -780,6 +826,20 @@ export function triggerPushNotificationSubmit(title: string, body: string, data?
   }
 
   const activeLocale = data?.targetLocale || resolveDeviceLocale();
+  const shortLang = activeLocale.toLowerCase().split('-')[0];
+  let transMap = data?.translations;
+  if (typeof transMap === 'string') {
+    try { transMap = JSON.parse(transMap); } catch { transMap = null; }
+  }
+  const preTranslated = transMap?.[activeLocale] || transMap?.[shortLang] || transMap?.[activeLocale.toLowerCase()];
+  if (preTranslated && (preTranslated.title || preTranslated.body)) {
+    dispatchLocalizedPushOutput(preTranslated.title || title, preTranslated.body || body, {
+      ...(data || {}),
+      alreadyLocalized: true
+    });
+    return;
+  }
+
   const skipTranslate = Boolean(data?.alreadyLocalized) || activeLocale.toLowerCase().startsWith('pt');
 
   if (skipTranslate) {

@@ -100,6 +100,25 @@ export const sendFcmNotification = async (
     sanitizedData.body = body;
     sanitizedData.icon = sanitizedData.icon || '/pwa-192x192.png';
 
+    // Proteger o limite máximo de 4KB do FCM (idiomas como Hindi/Bengali usam 3 bytes por caractere)
+    const getTotalBytes = () => Buffer.byteLength(JSON.stringify(sanitizedData), 'utf8');
+    if (getTotalBytes() > 3800 && sanitizedData.translations) {
+      try {
+        const parsedTrans = JSON.parse(sanitizedData.translations);
+        const keepKey = sanitizedData.targetLocale || '';
+        if (keepKey && parsedTrans[keepKey]) {
+          sanitizedData.translations = JSON.stringify({ [keepKey]: parsedTrans[keepKey] });
+        } else {
+          delete sanitizedData.translations;
+        }
+      } catch {
+        delete sanitizedData.translations;
+      }
+      if (getTotalBytes() > 3800) {
+        delete sanitizedData.translations;
+      }
+    }
+
     // Data-only payload for WebPush ensures Service Worker (`firebase-messaging-sw.js`) always resolves
     // the device's chosen locale (via `translations` map or `/api/translate`) and deduplicates cleanly
     // before displaying the OS notification when the app is closed/in background.
