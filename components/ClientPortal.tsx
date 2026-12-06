@@ -87,8 +87,11 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
   const handleLanguageChange = (newLoc: Locale) => {
     setPortalLocale(newLoc);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('atrios_locale', newLoc);
-      window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: newLoc } }));
+      try {
+        localStorage.setItem('atrios_locale', newLoc);
+        localStorage.setItem('atrios_locale_manual', 'true');
+        window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: newLoc } }));
+      } catch {}
     }
     const cleanPhone = (authenticatedPhone || '').replace(/\D/g, '');
     void syncPushLocale(newLoc, {

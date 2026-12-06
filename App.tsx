@@ -14,7 +14,7 @@ import { PdfExportModal } from './components/PdfExportModal';
 import MonthlyPdfBackupCard from './components/MonthlyPdfBackupCard';
 import { generateBudgetPDF, generateServiceOrderPDF, normalizeForPdf } from './services/pdfExportService';
 import { requestFcmToken, onMessageListener } from './services/firebase';
-import { registerPushSubscription, triggerInAppPush, triggerPushNotificationSubmit, getDevicePushStatus, DevicePushStatus, syncPushLocale, persistSwDeviceLocale, resolveDeviceLocale } from './services/pushService';
+import { registerPushSubscription, triggerInAppPush, triggerPushNotificationSubmit, getDevicePushStatus, DevicePushStatus, syncPushLocale, persistSwDeviceLocale, resolveDeviceLocale, isUntranslatedLatinMatch } from './services/pushService';
 import { initAppUpdateListeners, purgeAllCachesAndRefreshServiceWorker } from './services/appUpdateService';
 import { translateChatMessageCached, normalizeChatLang } from './services/gemini';
 import { getSystemStrings } from './services/systemMessagesI18n';
@@ -325,6 +325,28 @@ const App: React.FC = () => {
     currentUserRef.current = currentUser;
   }, [currentUser]);
 
+  const [masterLocale, setMasterLocale] = useState<Locale>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('atrios_master_locale') as Locale;
+        if (saved && translations[saved]) return saved;
+      } catch {}
+    }
+    return 'pt-PT';
+  });
+  const masterLocaleRef = useRef<Locale>(masterLocale);
+  useEffect(() => {
+    masterLocaleRef.current = masterLocale;
+  }, [masterLocale]);
+
+  const handleMasterSelectLocale = (nextLocale: Locale) => {
+    masterLocaleRef.current = nextLocale;
+    try {
+      localStorage.setItem('atrios_master_locale', nextLocale);
+    } catch {}
+    setMasterLocale(nextLocale);
+  };
+
   const localeRef = useRef<Locale>(locale);
   const hasManualLocaleRef = useRef<boolean>(false);
   useEffect(() => {
@@ -336,6 +358,7 @@ const App: React.FC = () => {
     localeRef.current = nextLocale;
     try {
       localStorage.setItem('atrios_locale', nextLocale);
+      localStorage.setItem('atrios_locale_manual', 'true');
       window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: nextLocale } }));
     } catch {}
     void persistSwDeviceLocale(nextLocale);
@@ -344,6 +367,7 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const syncFromExternalLocale = (rawLoc: any) => {
+      if (viewRef.current === 'master') return;
       if (typeof rawLoc !== 'string') return;
       const next = rawLoc.trim() as Locale;
       if (next && translations[next] && next !== localeRef.current) {
@@ -651,19 +675,28 @@ const App: React.FC = () => {
     // Registo imediato do Service Worker para receção de push em todas as telas (incluindo Landing Page)
     let removeSwListeners: (() => void) | undefined;
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      const postLocaleToSwSafe = (sw: ServiceWorker | null | undefined, loc: string, isMasterView: boolean) => {
+        if (!sw || !loc) return;
+        if (isMasterView && loc.toLowerCase().startsWith('pt')) return;
+        try { sw.postMessage({ type: 'SET_LOCALE', locale: loc }); } catch {}
+      };
+
       const pushLocaleToActiveSw = () => {
-        const activeLoc = resolveDeviceLocale(localeRef.current);
         const v = viewRef.current;
-        void persistSwDeviceLocale(activeLoc, { preserveNonPtIfPt: v === 'master' });
+        const isMasterView = v === 'master';
+        const activeLoc = isMasterView
+          ? masterLocaleRef.current
+          : resolveDeviceLocale(localeRef.current);
+        void persistSwDeviceLocale(activeLoc, { preserveNonPtIfPt: isMasterView });
         const u = currentUserRef.current;
         let cachedFcm = '';
         try { cachedFcm = localStorage.getItem('atrios_fcm_token') || ''; } catch {}
         void syncPushLocale(activeLoc, {
           fcmToken: cachedFcm || undefined,
-          companyId: v === 'master' ? 'master' : u?.id,
-          role: v === 'master' ? 'master' : u?.role,
-          email: v === 'master' ? (u?.email || getActiveMasterEmail()) : u?.email,
-          phone: v === 'master' ? '' : (u?.phone || u?.contactPhone)
+          companyId: isMasterView ? 'master' : u?.id,
+          role: isMasterView ? 'master' : u?.role,
+          email: isMasterView ? (u?.email || getActiveMasterEmail()) : u?.email,
+          phone: isMasterView ? '' : (u?.phone || u?.contactPhone)
         });
       };
 
@@ -673,8 +706,9 @@ const App: React.FC = () => {
       const onSwMessage = (event: MessageEvent) => {
         if (event.data?.type === 'GET_LOCALE' && event.ports?.[0]) {
           try {
+            const isMasterView = viewRef.current === 'master';
             event.ports[0].postMessage({
-              locale: resolveDeviceLocale(localeRef.current),
+              locale: isMasterView ? masterLocaleRef.current : resolveDeviceLocale(localeRef.current),
               view: viewRef.current,
               companyId: currentUserRef.current?.id || ''
             });
@@ -692,22 +726,29 @@ const App: React.FC = () => {
       navigator.serviceWorker
         .register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' })
         .then((reg) => {
-          const activeLoc = resolveDeviceLocale(localeRef.current);
-          void persistSwDeviceLocale(activeLoc);
+          const isMasterView = viewRef.current === 'master';
+          const activeLoc = isMasterView
+            ? masterLocaleRef.current
+            : resolveDeviceLocale(localeRef.current);
+          void persistSwDeviceLocale(activeLoc, { preserveNonPtIfPt: isMasterView });
           if (reg.waiting) {
-            try { reg.waiting.postMessage({ type: 'SET_LOCALE', locale: activeLoc }); } catch {}
+            postLocaleToSwSafe(reg.waiting, activeLoc, isMasterView);
             try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch {}
           }
           if (reg.active) {
-            try { reg.active.postMessage({ type: 'SET_LOCALE', locale: activeLoc }); } catch {}
+            postLocaleToSwSafe(reg.active, activeLoc, isMasterView);
           }
           reg.addEventListener('updatefound', () => {
             const installing = reg.installing;
             if (!installing) return;
-            try { installing.postMessage({ type: 'SET_LOCALE', locale: resolveDeviceLocale(localeRef.current) }); } catch {}
+            const curMaster = viewRef.current === 'master';
+            const curLoc = curMaster ? masterLocaleRef.current : resolveDeviceLocale(localeRef.current);
+            postLocaleToSwSafe(installing, curLoc, curMaster);
             installing.addEventListener('statechange', () => {
+              const stMaster = viewRef.current === 'master';
+              const stLoc = stMaster ? masterLocaleRef.current : resolveDeviceLocale(localeRef.current);
               if (installing.state === 'installed') {
-                try { installing.postMessage({ type: 'SET_LOCALE', locale: resolveDeviceLocale(localeRef.current) }); } catch {}
+                postLocaleToSwSafe(installing, stLoc, stMaster);
                 try { installing.postMessage({ type: 'SKIP_WAITING' }); } catch {}
               } else if (installing.state === 'activated') {
                 pushLocaleToActiveSw();
@@ -850,7 +891,7 @@ const App: React.FC = () => {
         return;
       }
 
-      const activeLoc = localeRef.current || 'pt-PT';
+      const activeLoc = viewRef.current === 'master' ? (masterLocaleRef.current || 'pt-PT') : (localeRef.current || 'pt-PT');
       const locSys = getSystemStrings(activeLoc);
       const shortLang = activeLoc.toLowerCase().split('-')[0];
       const serverTranslated =
@@ -860,12 +901,22 @@ const App: React.FC = () => {
       if (typeof transMap === 'string') {
         try { transMap = JSON.parse(transMap); } catch { transMap = null; }
       }
-      const preTranslated = transMap?.[activeLoc] || transMap?.[shortLang] || transMap?.[activeLoc.toLowerCase()];
-      const title = preTranslated?.title || payload.notification?.title || payload.data?.title || locSys.alertDefaultTitle;
-      const body = preTranslated?.body || payload.notification?.body || payload.data?.body || '';
+      const rawTitle = payload.notification?.title || payload.data?.title || locSys.alertDefaultTitle;
+      const rawBody = payload.notification?.body || payload.data?.body || '';
+      const rawPre = transMap?.[activeLoc] || transMap?.[shortLang] || transMap?.[activeLoc.toLowerCase()];
+      const preTranslated =
+        rawPre && !isUntranslatedLatinMatch(rawPre, rawTitle, rawBody, activeLoc)
+          ? rawPre
+          : null;
+      const title = preTranslated?.title || rawTitle;
+      const body = preTranslated?.body || rawBody;
+      const payloadMatchedTarget =
+        serverTranslated &&
+        payloadTarget === shortLang &&
+        !isUntranslatedLatinMatch({ title: rawTitle, body: rawBody }, rawTitle, rawBody, activeLoc);
       const alreadyLocalized =
         Boolean(preTranslated?.title || preTranslated?.body) ||
-        (serverTranslated && payloadTarget === shortLang) ||
+        payloadMatchedTarget ||
         activeLoc.toLowerCase().startsWith('pt');
       triggerPushNotificationSubmit(title, body, {
         ...(payload.data || {}),
@@ -916,16 +967,23 @@ const App: React.FC = () => {
           const { title, body, targetAudience, data } = payload.payload;
 
           const resolveRealtimeTexts = async (rawTitle: string, rawBody: string) => {
-            const activeLoc = localeRef.current || 'pt-PT';
+            const activeLoc = viewRef.current === 'master' ? (masterLocaleRef.current || 'pt-PT') : (localeRef.current || 'pt-PT');
             const lowerLoc = activeLoc.toLowerCase();
             if (data?.skipTranslation || lowerLoc.startsWith('pt')) {
               return { displayTitle: rawTitle, displayBody: rawBody };
             }
 
             const shortLang = lowerLoc.split('-')[0];
-            const transMap = data?.translations;
+            let transMap: any = data?.translations;
+            if (typeof transMap === 'string') {
+              try { transMap = JSON.parse(transMap); } catch { transMap = null; }
+            }
             const preTranslated = transMap?.[activeLoc] || transMap?.[shortLang] || transMap?.[lowerLoc];
-            if (preTranslated && (preTranslated.title || preTranslated.body)) {
+            if (
+              preTranslated &&
+              (preTranslated.title || preTranslated.body) &&
+              !isUntranslatedLatinMatch(preTranslated, rawTitle, rawBody, activeLoc)
+            ) {
               return {
                 displayTitle: preTranslated.title || rawTitle,
                 displayBody: preTranslated.body || rawBody
@@ -1180,13 +1238,16 @@ const App: React.FC = () => {
             ? clientSessionPhone
             : (currentUser?.phone || currentUser?.contactPhone || effectiveUser?.phone || ''));
 
-      const effectiveLocale = (() => {
-        try {
-          const stored = localStorage.getItem('atrios_locale');
-          if (stored && stored.trim()) return stored.trim();
-        } catch {}
-        return localeRef.current || locale || 'pt-PT';
-      })();
+      const effectiveLocale = isMaster
+        ? (masterLocaleRef.current || 'pt-PT')
+        : (() => {
+            if (localeRef.current && localeRef.current.trim()) return localeRef.current.trim();
+            try {
+              const stored = localStorage.getItem('atrios_locale');
+              if (stored && stored.trim()) return stored.trim();
+            } catch {}
+            return locale || 'pt-PT';
+          })();
       void persistSwDeviceLocale(effectiveLocale, { preserveNonPtIfPt: isMaster });
 
       if (fcmToken) {
@@ -1259,7 +1320,7 @@ const App: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
     };
-  }, [fcmToken, currentUser?.id, currentUser?.plan, currentUser?.email, view, notificationPermission, locale]);
+  }, [fcmToken, currentUser?.id, currentUser?.plan, currentUser?.email, view, notificationPermission, locale, masterLocale]);
 
   // Heartbeat para atualizar o status online do utilizador no servidor, Supabase Presence e LocalStorage
   useEffect(() => {
@@ -2202,6 +2263,40 @@ const App: React.FC = () => {
   }, [currentUser?.id]);
 
   useEffect(() => {
+    if (view === 'master') {
+      void syncPushLocale(masterLocale, {
+        fcmToken,
+        companyId: 'master',
+        role: 'master',
+        email: currentUser?.email || getActiveMasterEmail(),
+        phone: ''
+      });
+      return;
+    }
+
+    const manualSelected = (() => {
+      try { return localStorage.getItem('atrios_locale_manual') === 'true'; } catch { return false; }
+    })();
+
+    if (
+      !hasManualLocaleRef.current &&
+      !manualSelected &&
+      currentUser?.lastLocale &&
+      translations[currentUser.lastLocale as Locale] &&
+      locale.toLowerCase().startsWith('pt') &&
+      !currentUser.lastLocale.toLowerCase().startsWith('pt')
+    ) {
+      const accountLocale = currentUser.lastLocale as Locale;
+      localeRef.current = accountLocale;
+      try {
+        localStorage.setItem('atrios_locale', accountLocale);
+        window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: accountLocale } }));
+      } catch {}
+      void persistSwDeviceLocale(accountLocale);
+      setLocale(accountLocale);
+      return;
+    }
+
     try {
       localStorage.setItem('atrios_locale', locale);
       window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale } }));
@@ -2216,11 +2311,12 @@ const App: React.FC = () => {
 
     void syncPushLocale(locale, {
       fcmToken,
-      companyId: view === 'master' ? 'master' : currentUser?.id,
-      email: view === 'master' ? (currentUser?.email || getActiveMasterEmail()) : currentUser?.email,
+      companyId: currentUser?.id,
+      role: currentUser?.role,
+      email: currentUser?.email,
       phone: currentUser?.phone || currentUser?.contactPhone
     });
-  }, [locale, currentUser?.id, view, fcmToken]);
+  }, [locale, masterLocale, currentUser?.id, view, fcmToken]);
 
   useEffect(() => {
     if (currentUser && view === 'app' && !showWelcome) {
@@ -2290,6 +2386,26 @@ const App: React.FC = () => {
           if (updated) {
             setCurrentUser(updated);
             currentUserRef.current = updated;
+            const manualSelected = (() => {
+              try { return localStorage.getItem('atrios_locale_manual') === 'true'; } catch { return false; }
+            })();
+            if (
+              !hasManualLocaleRef.current &&
+              !manualSelected &&
+              updated.lastLocale &&
+              translations[updated.lastLocale as Locale] &&
+              localeRef.current.toLowerCase().startsWith('pt') &&
+              !updated.lastLocale.toLowerCase().startsWith('pt')
+            ) {
+              const accountLocale = updated.lastLocale as Locale;
+              localeRef.current = accountLocale;
+              try {
+                localStorage.setItem('atrios_locale', accountLocale);
+                window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: accountLocale } }));
+              } catch {}
+              void persistSwDeviceLocale(accountLocale);
+              setLocale(accountLocale);
+            }
           } else {
             console.warn("Conta não encontrada no Supabase após hidratação. Fazendo logout.");
             forceLogout();
@@ -2756,11 +2872,14 @@ const App: React.FC = () => {
     const savedLocalLocale = (() => {
       try { return localStorage.getItem('atrios_locale'); } catch { return null; }
     })();
+    const manualSelected = (() => {
+      try { return localStorage.getItem('atrios_locale_manual') === 'true'; } catch { return false; }
+    })();
     if (
       !hasManualLocaleRef.current &&
       company.lastLocale &&
       translations[company.lastLocale as Locale] &&
-      (!savedLocalLocale || savedLocalLocale === 'pt-PT')
+      (!savedLocalLocale || savedLocalLocale === 'pt-PT' || (!manualSelected && !company.lastLocale.toLowerCase().startsWith('pt')))
     ) {
       const accountLocale = company.lastLocale as Locale;
       localeRef.current = accountLocale;
@@ -3493,8 +3612,8 @@ const App: React.FC = () => {
             saveSession(null);
             setView('landing');
           }}
-          locale={locale}
-          onLocaleChange={handleUserSelectLocale}
+          locale={masterLocale}
+          onLocaleChange={handleMasterSelectLocale}
         />
       </>
     );

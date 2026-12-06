@@ -1281,7 +1281,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             const targetLower = String(targetAudience || 'all').toLowerCase();
             const isForMaster = targetLower === 'master' || targetLower === 'all' || targetLower === 'landing';
             if (title && body && isForMaster) {
-              triggerPushNotificationSubmit(title, body, data);
+              triggerPushNotificationSubmit(title, body, {
+                ...(data || {}),
+                targetLocale: locale,
+                alreadyLocalized: locale.startsWith('pt'),
+                inAppOnly: targetLower !== 'master'
+              });
             }
           }
         }
@@ -1777,8 +1782,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       createdAt: new Date().toISOString()
     };
     
-    // Trigger push balloon on Master's screen as well
-    triggerPushNotificationSubmit(pushTitle, pushBody);
+    // Trigger visual confirmation balloon on Master's screen without polluting OS notifications
+    triggerPushNotificationSubmit(pushTitle, pushBody, {
+      targetLocale: locale,
+      alreadyLocalized: locale.startsWith('pt'),
+      inAppOnly: true
+    });
 
     // Enviar broadcast (Realtime + WebPush + FCM para todos os alvos, evitando duplicação)
     fetch('/api/push/send-broadcast', {

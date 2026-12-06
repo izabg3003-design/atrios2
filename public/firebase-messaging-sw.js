@@ -1,11 +1,12 @@
-// Service Worker Unificado para Átrios App (v1.3.13)
+// Service Worker Unificado para Átrios App (v1.3.14)
 // Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
-const SW_VERSION = '1.3.13';
+const SW_VERSION = '1.3.14';
 
 const TAG_DEDUP_WINDOW_MS = 60000;
 const CONTENT_DEDUP_WINDOW_MS = 2500;
 const recentNotificationsMap = new Map();
 const inFlightClaimKeys = new Set();
+const inFlightClaimPromises = new Map();
 
 const SW_LOCALE_DB = 'atrios_sw_prefs';
 const SW_LOCALE_STORE = 'prefs';
@@ -245,13 +246,14 @@ async function getSwDeviceLocale(additionalData) {
     return clientInfo.locale;
   }
 
+  let storedLoc = '';
   const idbVal = await readLocaleFromIDB();
   if (idbVal) {
     swCachedLocale = idbVal;
-    return idbVal;
+    storedLoc = idbVal;
   }
 
-  if (typeof caches !== 'undefined') {
+  if (!storedLoc && typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(SW_LOCALE_CACHE);
       const match = await cache.match('/_atrios_locale');
@@ -259,19 +261,26 @@ async function getSwDeviceLocale(additionalData) {
         const txt = (await match.text()).trim();
         if (txt) {
           swCachedLocale = txt;
-          return txt;
+          storedLoc = txt;
         }
       }
     } catch {}
   }
 
-  if (swCachedLocale) return swCachedLocale;
-
-  const serverLoc = await fetchTargetLocaleFromServer(additionalData);
-  if (serverLoc) {
-    await setSwDeviceLocale(serverLoc).catch(() => {});
-    return serverLoc;
+  if (!storedLoc && swCachedLocale) {
+    storedLoc = swCachedLocale;
   }
+
+  // Se o dispositivo tiver um IDB vazio ou legado 'pt-PT', consultar o idioma real da conta no servidor antes de aceitar PT
+  if (!storedLoc || storedLoc.toLowerCase().startsWith('pt')) {
+    const serverLoc = await fetchTargetLocaleFromServer(additionalData);
+    if (serverLoc && (!storedLoc || !serverLoc.toLowerCase().startsWith('pt'))) {
+      await setSwDeviceLocale(serverLoc).catch(() => {});
+      return serverLoc;
+    }
+  }
+
+  if (storedLoc) return storedLoc;
 
   return clientInfo.locale || '';
 }
@@ -319,6 +328,16 @@ async function translateFieldInSw(text, sourceLang, targetLang) {
   }
 }
 
+function isUntranslatedLatinInSw(pre, rawTitle, rawBody, shortLang) {
+  if (!shortLang || shortLang.startsWith('pt')) return false;
+  if (!/[a-zA-Z]{2,}/.test((rawTitle || '') + ' ' + (rawBody || ''))) return false;
+  const pTitle = String((pre && pre.title) || '').trim().toLowerCase();
+  const pBody = String((pre && pre.body) || '').trim().toLowerCase();
+  const rTitle = String(rawTitle || '').trim().toLowerCase();
+  const rBody = String(rawBody || '').trim().toLowerCase();
+  return (!rTitle || pTitle === rTitle) && (!rBody || pBody === rBody);
+}
+
 async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
   const skip =
     data?.skipTranslation === true ||
@@ -336,7 +355,7 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
   let deviceLocale = await getSwDeviceLocale(data);
   let shortLang = normalizeSwLang(deviceLocale);
 
-  // Nunca reverter uma notificação já traduzida pelo servidor para outro idioma (ex: bn, ru, es)
+  // Nunca reverter uma notificação já traduzida pelo servidor para outro idioma (ex: hi, bn, ru, es)
   // de volta para Português apenas porque o navegador guardou 'pt-PT' por defeito anteriormente.
   if (payloadTarget && !payloadTarget.startsWith('pt') && serverTranslated && (!shortLang || shortLang.startsWith('pt'))) {
     const liveClient = await readLocaleFromClients(data);
@@ -362,17 +381,18 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
     return { title: rawTitle, body: rawBody };
   }
 
-  // 1. Apenas aceitar diretamente o texto do payload se o servidor confirmou tradução real para este idioma
+  // 1. Apenas aceitar diretamente o texto do payload se o servidor confirmou tradução real e diferente para este idioma
   const srcNorm = normalizeSwLang(data?.sourceLang || 'pt');
   const trustedServerMatch =
     payloadTarget &&
     payloadTarget === shortLang &&
-    (serverTranslated || (srcNorm && srcNorm === shortLang));
+    (serverTranslated || (srcNorm && srcNorm === shortLang)) &&
+    !isUntranslatedLatinInSw({ title: rawTitle, body: rawBody }, rawTitle, rawBody, shortLang);
   if (trustedServerMatch) {
     return { title: rawTitle, body: rawBody };
   }
 
-  // 2. Verificar mapa de traduções pré-carregado no payload
+  // 2. Verificar mapa de traduções pré-carregado no payload (descartando entradas idênticas não traduzidas)
   let transMap = data?.translations;
   if (typeof transMap === 'string' && transMap.trim()) {
     try {
@@ -388,7 +408,7 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
       transMap[deviceLocale.toLowerCase()] ||
       (shortLang === 'pt-BR' ? transMap['pt'] : null) ||
       (shortLang === 'pt' ? transMap['pt-PT'] : null);
-    if (pre && (pre.title || pre.body)) {
+    if (pre && (pre.title || pre.body) && !isUntranslatedLatinInSw(pre, rawTitle, rawBody, shortLang)) {
       return {
         title: pre.title || rawTitle,
         body: pre.body || rawBody
@@ -401,7 +421,9 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
   }
 
   // 3. Tradução de contingência direta em segundo plano pelo Service Worker para garantir idioma do dispositivo
-  const srcLang = (serverTranslated && payloadTarget) ? payloadTarget : (data?.sourceLang || 'pt');
+  const srcLang = (serverTranslated && payloadTarget && !isUntranslatedLatinInSw({ title: rawTitle, body: rawBody }, rawTitle, rawBody, shortLang))
+    ? payloadTarget
+    : (data?.sourceLang || 'pt');
   const [finalTitle, finalBody] = await Promise.race([
     Promise.all([
       translateFieldInSw(rawTitle, srcLang, shortLang),
@@ -491,6 +513,10 @@ async function dispatchSwBackgroundNotification({ rawTitle, rawBody, icon, expli
     ? `tag:${String(explicitTag).trim()}`
     : `raw:${(rawTitle || '').trim().toLowerCase()}::${(rawBody || '').trim().toLowerCase()}`;
 
+  if (inFlightClaimPromises.has(claimKey)) {
+    return await inFlightClaimPromises.get(claimKey);
+  }
+
   if (inFlightClaimKeys.has(claimKey)) {
     console.log('[SW] Notificação em processamento simultâneo ignorada:', rawTitle);
     return;
@@ -505,35 +531,40 @@ async function dispatchSwBackgroundNotification({ rawTitle, rawBody, icon, expli
   }
 
   inFlightClaimKeys.add(claimKey);
-  try {
-    handleForceUpdateIfNeeded(additionalData, payloadType);
+  const runPromise = (async () => {
+    try {
+      handleForceUpdateIfNeeded(additionalData, payloadType);
 
-    const localized = await resolveSwLocalizedContent(rawTitle, rawBody, additionalData);
-    const title = localized.title || rawTitle;
-    const body = localized.body || rawBody;
-    const finalTag = explicitTag || buildPerDispatchFallbackTag();
+      const localized = await resolveSwLocalizedContent(rawTitle, rawBody, additionalData);
+      const title = localized.title || rawTitle;
+      const body = localized.body || rawBody;
+      const finalTag = explicitTag || buildPerDispatchFallbackTag();
 
-    if (isDuplicateNotification(explicitTag, title, body)) {
-      console.log('[SW] Push duplicado ignorado:', title);
-      return;
+      if (isDuplicateNotification(explicitTag, title, body)) {
+        console.log('[SW] Push duplicado ignorado:', title);
+        return;
+      }
+
+      const options = {
+        body: body,
+        icon: icon || '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        vibrate: [200, 100, 200, 100, 300],
+        tag: finalTag,
+        renotify: true,
+        requireInteraction: true,
+        data: additionalData || { url: '/' }
+      };
+
+      console.log('[SW] Exibindo notificação no SO (App Fechado / Segundo Plano):', title);
+      return await showSafeNotification(title, options);
+    } finally {
+      inFlightClaimKeys.delete(claimKey);
+      inFlightClaimPromises.delete(claimKey);
     }
-
-    const options = {
-      body: body,
-      icon: icon || '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
-      vibrate: [200, 100, 200, 100, 300],
-      tag: finalTag,
-      renotify: true,
-      requireInteraction: true,
-      data: additionalData || { url: '/' }
-    };
-
-    console.log('[SW] Exibindo notificação no SO (App Fechado / Segundo Plano):', title);
-    return await showSafeNotification(title, options);
-  } finally {
-    inFlightClaimKeys.delete(claimKey);
-  }
+  })();
+  inFlightClaimPromises.set(claimKey, runPromise);
+  return await runPromise;
 }
 
 try {

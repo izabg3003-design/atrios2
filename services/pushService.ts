@@ -699,7 +699,11 @@ export async function translateSystemNotificationPair(
       if (!resp.ok) return txt;
       const json = await resp.json();
       const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
-      if (translated && json?.engine !== 'fallback') {
+      const sameAsSource =
+        !shortLang.startsWith('pt') &&
+        /[a-zA-Z]{2,}/.test(txt) &&
+        translated.toLowerCase() === txt.trim().toLowerCase();
+      if (translated && json?.engine !== 'fallback' && !sameAsSource) {
         cache[cKey] = translated;
         writeSysNotifCache(cache);
       }
@@ -746,8 +750,8 @@ function dispatchLocalizedPushOutput(finalTitle: string, finalBody: string, data
     console.error('Erro ao disparar balão in-app:', err);
   }
 
-  // 2. Disparar notificação nativa na barra do sistema do telemóvel/computador
-  if (typeof window !== 'undefined' && 'Notification' in window) {
+  // 2. Disparar notificação nativa na barra do sistema do telemóvel/computador (exceto em eco puramente visual)
+  if (!data?.inAppOnly && typeof window !== 'undefined' && 'Notification' in window) {
     const showDeviceNotification = async () => {
       const notificationOptions: any = {
         body: finalBody,
@@ -814,6 +818,23 @@ function dispatchLocalizedPushOutput(finalTitle: string, finalBody: string, data
   }
 }
 
+export function isUntranslatedLatinMatch(
+  pre: { title?: string; body?: string } | null | undefined,
+  rawTitle: string,
+  rawBody: string,
+  targetLocale?: string
+): boolean {
+  if (!pre || (!pre.title && !pre.body)) return false;
+  const shortLang = String(targetLocale || '').trim().toLowerCase().split('-')[0];
+  if (!shortLang || shortLang.startsWith('pt')) return false;
+  if (!/[a-zA-Z]{2,}/.test(`${rawTitle || ''} ${rawBody || ''}`)) return false;
+  const pTitle = String(pre.title || '').trim().toLowerCase();
+  const pBody = String(pre.body || '').trim().toLowerCase();
+  const rTitle = String(rawTitle || '').trim().toLowerCase();
+  const rBody = String(rawBody || '').trim().toLowerCase();
+  return (!rTitle || pTitle === rTitle) && (!rBody || pBody === rBody);
+}
+
 /**
  * Triggers both in-app toast AND native device notification bar push
  */
@@ -832,7 +853,7 @@ export function triggerPushNotificationSubmit(title: string, body: string, data?
     try { transMap = JSON.parse(transMap); } catch { transMap = null; }
   }
   const preTranslated = transMap?.[activeLocale] || transMap?.[shortLang] || transMap?.[activeLocale.toLowerCase()];
-  if (preTranslated && (preTranslated.title || preTranslated.body)) {
+  if (preTranslated && (preTranslated.title || preTranslated.body) && !isUntranslatedLatinMatch(preTranslated, title, body, activeLocale)) {
     dispatchLocalizedPushOutput(preTranslated.title || title, preTranslated.body || body, {
       ...(data || {}),
       alreadyLocalized: true

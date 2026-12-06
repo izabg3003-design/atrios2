@@ -292,6 +292,15 @@ export const saveCompany = async (company: Company) => {
     last_seen_at: bestLastSeen
   };
   const { password: _omittedPassword, ...safeCompany } = mergedCompany;
+  const effectivePassword =
+    typeof company.password === 'string' && company.password.length > 0
+      ? company.password
+      : (typeof mergedCompany.password === 'string' && mergedCompany.password.length > 0
+          ? mergedCompany.password
+          : '');
+  const cloudCompany: Company = effectivePassword
+    ? { ...safeCompany, password: effectivePassword }
+    : safeCompany;
   const updatedCompany: Company = { ...safeCompany, password: '' };
 
   if (index > -1) {
@@ -301,20 +310,20 @@ export const saveCompany = async (company: Company) => {
   }
   safeSetItem(STORAGE_KEY_COMPANIES, JSON.stringify(companies));
   
-  // Sincroniza em background com o servidor Express híbrido quando houver sessão autenticada
+  // Sincroniza em background com o servidor Express híbrido quando houver sessão autenticada ou cadastro/alteração de senha
   try {
-    if (getAuthToken()) {
+    if (getAuthToken() || effectivePassword) {
       fetch('/api/hybrid/sync-company', {
         method: 'POST',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ company: safeCompany })
+        body: JSON.stringify({ company: cloudCompany })
       }).catch(err => console.warn('[Hybrid] Erro ao sincronizar com servidor híbrido:', err));
     }
   } catch (e) {}
 
-  // Sincroniza plano e dados sensíveis com Supabase (se a cota permitir)
+  // Sincroniza plano, senha e dados sensíveis com Supabase (se a cota permitir)
   try {
-    return await syncToCloud('companies', safeCompany);
+    return await syncToCloud('companies', cloudCompany);
   } catch (cloudErr) {
     console.warn('[Storage] Falha ao enviar para Supabase (cota ou rede), dados preservados localmente:', cloudErr);
     return { success: false, error: cloudErr };

@@ -128,6 +128,9 @@ export interface SyncResult {
       if (rawData.password) {
         companyPayload.password = String(rawData.password);
       }
+      if (rawData.createdAt || rawData.created_at) {
+        companyPayload.createdAt = rawData.createdAt || rawData.created_at;
+      }
 
       if (rawData.logo && typeof rawData.logo === 'string' && rawData.logo.length < 500000) {
         companyPayload.logo = rawData.logo;

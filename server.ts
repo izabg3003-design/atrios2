@@ -117,32 +117,51 @@ async function translatePushContent(
 
   try {
     const sl = sourceLangRaw === 'auto' ? 'auto' : sourceCode;
-    const translationPromise = Promise.all([
-      cleanTitle
-        ? translateText({ text: cleanTitle, sourceLang: sl, targetLang: targetCode, context: 'notification' })
-        : Promise.resolve({ translatedText: '', engine: 'google-translate' }),
-      cleanBody
-        ? translateText({ text: cleanBody, sourceLang: sl, targetLang: targetCode, context: 'notification' })
-        : Promise.resolve({ translatedText: '', engine: 'google-translate' })
-    ]);
+    const runAttempt = async (src: string) => {
+      const translationPromise = Promise.all([
+        cleanTitle
+          ? translateText({ text: cleanTitle, sourceLang: src, targetLang: targetCode, context: 'notification' })
+          : Promise.resolve({ translatedText: '', engine: 'google-translate' }),
+        cleanBody
+          ? translateText({ text: cleanBody, sourceLang: src, targetLang: targetCode, context: 'notification' })
+          : Promise.resolve({ translatedText: '', engine: 'google-translate' })
+      ]);
 
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`Push translation timeout (${targetCode})`)), 7500)
-    );
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Push translation timeout (${targetCode})`)), 7500)
+      );
 
-    const [tRes, bRes] = await Promise.race([translationPromise, timeoutPromise]);
-    const tEngine = (tRes as any)?.engine;
-    const bEngine = (bRes as any)?.engine;
-    const finalTitle = (tRes as any)?.translatedText?.trim() || title;
-    const finalBody = (bRes as any)?.translatedText?.trim() || body;
+      return await Promise.race([translationPromise, timeoutPromise]);
+    };
+
+    let [tRes, bRes] = await runAttempt(sl);
+    let tEngine = (tRes as any)?.engine;
+    let bEngine = (bRes as any)?.engine;
+    let finalTitle = (tRes as any)?.translatedText?.trim() || title;
+    let finalBody = (bRes as any)?.translatedText?.trim() || body;
+
+    const hasLetters = /[\p{L}]/u.test(`${cleanTitle} ${cleanBody}`);
+    const isSameContent =
+      (!cleanTitle || finalTitle.toLowerCase() === cleanTitle.toLowerCase()) &&
+      (!cleanBody || finalBody.toLowerCase() === cleanBody.toLowerCase());
+
+    if (sl === 'auto' && targetCode !== 'pt' && hasLetters && isSameContent) {
+      [tRes, bRes] = await runAttempt('pt');
+      tEngine = (tRes as any)?.engine;
+      bEngine = (bRes as any)?.engine;
+      finalTitle = (tRes as any)?.translatedText?.trim() || title;
+      finalBody = (bRes as any)?.translatedText?.trim() || body;
+    }
 
     const titleOk = !cleanTitle || (tEngine && tEngine !== 'fallback');
     const bodyOk = !cleanBody || (bEngine && bEngine !== 'fallback');
+    const isDifferentFromSource =
+      (!cleanTitle || finalTitle.toLowerCase() !== cleanTitle.toLowerCase()) ||
+      (!cleanBody || finalBody.toLowerCase() !== cleanBody.toLowerCase());
     const actuallyDiff =
-      targetCode === sourceCode ||
-      (cleanTitle.length < 10 && cleanBody.length < 15) ||
-      finalTitle.toLowerCase() !== cleanTitle.toLowerCase() ||
-      finalBody.toLowerCase() !== cleanBody.toLowerCase();
+      !hasLetters ||
+      (sourceLangRaw !== 'auto' && targetCode === sourceCode) ||
+      isDifferentFromSource;
 
     const isTranslated = Boolean(titleOk && bodyOk && actuallyDiff);
     if (!isTranslated) {
@@ -1626,7 +1645,14 @@ async function startServer() {
       );
 
       if (idx > -1) {
-        companies[idx] = { ...companies[idx], ...company, updatedAt: new Date().toISOString() };
+        const existingPass = companies[idx]?.password ? String(companies[idx].password) : "";
+        const incomingPass = company.password ? String(company.password) : "";
+        companies[idx] = {
+          ...companies[idx],
+          ...company,
+          password: incomingPass || existingPass,
+          updatedAt: new Date().toISOString()
+        };
       } else {
         companies.push({ ...company, updatedAt: new Date().toISOString() });
       }
@@ -2244,9 +2270,16 @@ async function startServer() {
     const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
     const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' && oldCompId.toLowerCase() !== 'master' ? oldCompId : (companyId || "guest"));
     const isFinalMaster = String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming;
-    const finalPlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
+    const rawCandidatePlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
+    const finalPlan = isFinalMaster ? 'master' : (String(rawCandidatePlan).toLowerCase() === 'master' ? 'free' : rawCandidatePlan);
     const finalPhone = isFinalMaster ? "" : (phone || (preserveOld ? oldSub?.phone : "") || "");
-    const finalRole = (role && role !== 'guest') ? role : (preserveOld && oldSub?.role && oldSub.role !== 'guest' ? oldSub.role : (finalCompanyId === 'master' || finalPlan === 'master' ? 'master' : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : (role || 'user'))));
+    const finalRole = isFinalMaster
+      ? 'master'
+      : ((role && role !== 'guest' && String(role).toLowerCase() !== 'master')
+          ? role
+          : (preserveOld && oldSub?.role && oldSub.role !== 'guest' && String(oldSub.role).toLowerCase() !== 'master'
+              ? oldSub.role
+              : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : 'user')));
     const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
     const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (preserveOld && oldSub?.locale ? oldSub.locale : "pt-PT");
     const createdAt = oldSub?.createdAt || new Date().toISOString();
@@ -2381,9 +2414,16 @@ async function startServer() {
     const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
     const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' && oldCompId.toLowerCase() !== 'master' ? oldCompId : (companyId || "guest"));
     const isFinalMaster = String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming;
-    const finalPlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
+    const rawCandidatePlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
+    const finalPlan = isFinalMaster ? 'master' : (String(rawCandidatePlan).toLowerCase() === 'master' ? 'free' : rawCandidatePlan);
     const finalPhone = isFinalMaster ? "" : (phone || (preserveOld ? oldSub?.phone : "") || "");
-    const finalRole = (role && role !== 'guest') ? role : (preserveOld && oldSub?.role && oldSub.role !== 'guest' ? oldSub.role : (finalCompanyId === 'master' || finalPlan === 'master' ? 'master' : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : (role || 'user'))));
+    const finalRole = isFinalMaster
+      ? 'master'
+      : ((role && role !== 'guest' && String(role).toLowerCase() !== 'master')
+          ? role
+          : (preserveOld && oldSub?.role && oldSub.role !== 'guest' && String(oldSub.role).toLowerCase() !== 'master'
+              ? oldSub.role
+              : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : 'user')));
     const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
     const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (preserveOld && oldSub?.locale ? oldSub.locale : "pt-PT");
     const createdAt = oldSub?.createdAt || new Date().toISOString();
@@ -2948,29 +2988,39 @@ async function startServer() {
     const getWebPayloadForLang = (sub: any) => {
       const requestedLang = skipTranslation ? sourceCode : normalizePushTargetLocale(sub?.locale);
       const loc = getLocalizedForSub(sub);
-      const cacheKey = `${requestedLang}:${loc.translated ? '1' : '0'}`;
+      const subComp =
+        sub?.companyId && String(sub.companyId).toLowerCase() !== 'guest' && String(sub.companyId).toLowerCase() !== 'master'
+          ? String(sub.companyId).trim()
+          : '';
+      const cacheKey = `${requestedLang}:${loc.translated ? '1' : '0'}:${subComp}`;
       let cachedPayload = webPayloadCache.get(cacheKey);
       if (!cachedPayload) {
         const transPayloadStr = serializedWebTranslations;
-        cachedPayload = JSON.stringify({
-          title: loc.title,
-          body: loc.body,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
-          tag: dispatchTag,
-          renotify: true,
-          vibrate: [200, 100, 200, 100, 300],
-          data: {
-            targetAudience,
-            url: normalizedExtraData?.url || '/',
-            ...normalizedExtraData,
-            sourceLang,
-            targetLocale: loc.langCode,
-            serverTranslated: loc.translated ? '1' : '0',
-            skipTranslation: skipTranslation ? '1' : '',
-            ...(transPayloadStr ? { translations: transPayloadStr } : {})
-          }
-        });
+        const buildPayload = (includeTrans: boolean) =>
+          JSON.stringify({
+            title: loc.title,
+            body: loc.body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+            tag: dispatchTag,
+            renotify: true,
+            vibrate: [200, 100, 200, 100, 300],
+            data: {
+              targetAudience,
+              url: normalizedExtraData?.url || '/',
+              ...(subComp && !normalizedExtraData?.companyId ? { companyId: subComp } : {}),
+              ...normalizedExtraData,
+              sourceLang,
+              targetLocale: loc.langCode,
+              serverTranslated: loc.translated ? '1' : '0',
+              skipTranslation: skipTranslation ? '1' : '',
+              ...(includeTrans && transPayloadStr ? { translations: transPayloadStr } : {})
+            }
+          });
+        cachedPayload = buildPayload(true);
+        if (Buffer.byteLength(cachedPayload, 'utf8') > 3850) {
+          cachedPayload = buildPayload(false);
+        }
         webPayloadCache.set(cacheKey, cachedPayload);
       }
       return cachedPayload;
@@ -3885,6 +3935,22 @@ async function startServer() {
   // Catch-all for API routes that don't exist
   app.all("/api/*any", (req, res) => {
     res.status(404).json({ error: `API route ${req.method} ${req.url} not found` });
+  });
+
+  // Garantir cabeçalhos no-store para o Service Worker, Manifest e versão OTA em desenvolvimento e produção
+  app.use((req, res, next) => {
+    const cleanPath = (req.path || '').toLowerCase();
+    if (
+      cleanPath === '/firebase-messaging-sw.js' ||
+      cleanPath === '/manifest.json' ||
+      cleanPath === '/manifest.webmanifest' ||
+      cleanPath === '/app_version.json'
+    ) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
   });
 
   // Vite middleware for development

@@ -354,8 +354,10 @@ export const WorkerPortal: React.FC<WorkerPortalProps> = ({
                 setPortalLocale(newLoc);
                 try {
                   localStorage.setItem('atrios_locale', newLoc);
+                  localStorage.setItem('atrios_locale_manual', 'true');
                   window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: newLoc } }));
                 } catch {}
+                void syncPushLocale(newLoc, { role: 'user' });
               }}
               className="bg-slate-900 border border-slate-800 text-slate-200 text-xs font-bold rounded-xl px-2 py-1.5 outline-none focus:border-amber-500 cursor-pointer"
               title="Idioma / Language"

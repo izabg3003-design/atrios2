@@ -283,9 +283,85 @@ export async function translateText({
   };
 
   const runTranslation = async (): Promise<TranslateResponse> => {
+    const isEffectiveChange = (candidate: string): boolean => {
+      const c = (candidate || '').trim();
+      if (!c) return false;
+      if (slCode === tlCode) return true;
+      if (!/[\p{L}]/u.test(cleanText)) return true;
+      return c.toLowerCase() !== cleanText.toLowerCase();
+    };
+
+    const tryFastExternalEngines = async (): Promise<TranslateResponse | null> => {
+      // A. Google Translate public endpoints (Fast <80ms, per-host 429 cooldown)
+      try {
+        let googleTrans = await translateWithGooglePublic(cleanText, sourceLang, targetLang);
+        if (!isEffectiveChange(googleTrans)) {
+          const retrySource = slCode === 'auto' ? 'pt' : sourceLang;
+          const retryQuery =
+            cleanText === cleanText.toUpperCase() && /[A-ZÀ-ÿ]/.test(cleanText)
+              ? cleanText.toLowerCase()
+              : cleanText;
+          if (retrySource !== sourceLang || retryQuery !== cleanText) {
+            const retried = await translateWithGooglePublic(retryQuery, retrySource, targetLang).catch(() => '');
+            if (isEffectiveChange(retried)) {
+              googleTrans = retried;
+            }
+          }
+        }
+        if (isEffectiveChange(googleTrans)) {
+          const res: TranslateResponse = {
+            translatedText: googleTrans,
+            sourceLang,
+            targetLang,
+            engine: 'google-translate'
+          };
+          saveCache(res);
+          return res;
+        }
+      } catch {}
+
+      // B. Fallback to Free Translate API / Lingva
+      try {
+        const lingvaTrans = await translateWithLingva(cleanText, sourceLang, targetLang);
+        if (isEffectiveChange(lingvaTrans)) {
+          const res: TranslateResponse = {
+            translatedText: lingvaTrans,
+            sourceLang,
+            targetLang,
+            engine: 'google-translate'
+          };
+          saveCache(res);
+          return res;
+        }
+      } catch {}
+
+      // C. Fallback to MyMemory
+      try {
+        const myMemoryTrans = await translateWithMyMemory(cleanText, sourceLang, targetLang);
+        if (isEffectiveChange(myMemoryTrans)) {
+          const res: TranslateResponse = {
+            translatedText: myMemoryTrans,
+            sourceLang,
+            targetLang,
+            engine: 'mymemory'
+          };
+          saveCache(res);
+          return res;
+        }
+      } catch {}
+
+      return null;
+    };
+
+    // For push notifications, prefer ultra-fast external translation (<80ms) first to avoid Gemini timeouts across 7+ parallel languages
+    if (context === 'notification') {
+      const fastRes = await tryFastExternalEngines();
+      if (fastRes) return fastRes;
+    }
+
     const ai = getGenAI();
 
-    // 1. Try Gemini if credits/quota are available
+    // 1. Try Gemini if credits/quota are available (primary for domain/pdf/voice, fallback for notification)
     if (ai) {
       try {
         const prompt = context === 'notification'
@@ -340,7 +416,7 @@ Rules:
 3. Preserve numbers, measurements, dates, currencies, and technical construction terminology accurately (e.g., drywall, concrete, scaffolding, circuit breaker, plomberie, maçonnerie, etc.).
 4. Use natural, clear phrasing suitable for text-to-speech audio playback.`;
 
-        const geminiTimeoutMs = context === 'notification' ? 950 : 1800;
+        const geminiTimeoutMs = context === 'notification' ? 1200 : 1800;
         const response = await Promise.race([
           ai.models.generateContent({
             model: 'gemini-2.5-flash',
@@ -352,7 +428,7 @@ Rules:
         ]);
 
         const candidateText = response.text ? response.text.trim() : '';
-        if (candidateText) {
+        if (candidateText && (context !== 'notification' || isEffectiveChange(candidateText))) {
           const res: TranslateResponse = {
             translatedText: candidateText,
             sourceLang,
@@ -380,52 +456,17 @@ Rules:
         if (isQuotaError) {
           geminiQuotaExhaustedUntil = Date.now() + 60 * 60 * 1000;
         } else if (context === 'notification') {
-          // If Gemini timed out or errored during a push notification dispatch, skip Gemini briefly so parallel languages finish instantly
           geminiQuotaExhaustedUntil = Date.now() + 3 * 60 * 1000;
         }
       }
     }
 
-    // 2. Fallback to Google Translate public endpoints (Fast <100ms, per-host 429 cooldown)
-    try {
-      const googleTrans = await translateWithGooglePublic(cleanText, sourceLang, targetLang);
-      const res: TranslateResponse = {
-        translatedText: googleTrans,
-        sourceLang,
-        targetLang,
-        engine: 'google-translate'
-      };
-      saveCache(res);
-      return res;
-    } catch {}
+    if (context !== 'notification') {
+      const fastRes = await tryFastExternalEngines();
+      if (fastRes) return fastRes;
+    }
 
-    // 3. Fallback to Free Translate API / Lingva
-    try {
-      const lingvaTrans = await translateWithLingva(cleanText, sourceLang, targetLang);
-      const res: TranslateResponse = {
-        translatedText: lingvaTrans,
-        sourceLang,
-        targetLang,
-        engine: 'google-translate'
-      };
-      saveCache(res);
-      return res;
-    } catch {}
-
-    // 4. Fallback to MyMemory
-    try {
-      const myMemoryTrans = await translateWithMyMemory(cleanText, sourceLang, targetLang);
-      const res: TranslateResponse = {
-        translatedText: myMemoryTrans,
-        sourceLang,
-        targetLang,
-        engine: 'mymemory'
-      };
-      saveCache(res);
-      return res;
-    } catch {}
-
-    // 5. Safe fallback: return original text without caching
+    // Safe fallback: return original text without caching
     return {
       translatedText: cleanText,
       sourceLang,
