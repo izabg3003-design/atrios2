@@ -1160,7 +1160,7 @@ const App: React.FC = () => {
               console.log('[Push Match] Exibindo notificação:', displayTitle, displayBody);
               triggerPushNotificationSubmit(displayTitle, displayBody, {
                 ...(payload.payload?.data || {}),
-                targetLocale: localeRef.current,
+                targetLocale: viewRef.current === 'master' ? (masterLocaleRef.current || 'pt-PT') : (localeRef.current || 'pt-PT'),
                 alreadyLocalized: true
               });
             })();
@@ -2280,7 +2280,7 @@ const App: React.FC = () => {
 
     if (
       !hasManualLocaleRef.current &&
-      !manualSelected &&
+      (!manualSelected || locale.toLowerCase().startsWith('pt')) &&
       currentUser?.lastLocale &&
       translations[currentUser.lastLocale as Locale] &&
       locale.toLowerCase().startsWith('pt') &&
@@ -2391,7 +2391,7 @@ const App: React.FC = () => {
             })();
             if (
               !hasManualLocaleRef.current &&
-              !manualSelected &&
+              (!manualSelected || localeRef.current.toLowerCase().startsWith('pt')) &&
               updated.lastLocale &&
               translations[updated.lastLocale as Locale] &&
               localeRef.current.toLowerCase().startsWith('pt') &&
