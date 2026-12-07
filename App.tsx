@@ -1293,27 +1293,6 @@ const App: React.FC = () => {
           })();
       void persistSwDeviceLocale(effectiveLocale, { preserveNonPtIfPt: true });
 
-      if (fcmToken) {
-        fetch('/api/push/fcm-subscribe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token: fcmToken,
-            companyId: cId,
-            plan: uPlan,
-            email: uEmail,
-            role: uRole,
-            name: uName,
-            phone: uPhone,
-            locale: effectiveLocale,
-            explicitLocaleChange: false
-          })
-        })
-          .then(res => res.json())
-          .then(data => console.log('[FCM Backend Token Registered]:', data))
-          .catch(err => console.warn('[FCM Backend Token Error]:', err?.message || err));
-      }
-
       if (typeof window !== 'undefined' && 'Notification' in window) {
         if (Notification.permission !== notificationPermission) {
           setNotificationPermission(Notification.permission);
@@ -1341,6 +1320,23 @@ const App: React.FC = () => {
               await refreshDevicePushStatus();
             });
         } else {
+          if (fcmToken) {
+            fetch('/api/push/fcm-subscribe', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                token: fcmToken,
+                companyId: cId,
+                plan: uPlan,
+                email: uEmail,
+                role: uRole,
+                name: uName,
+                phone: uPhone,
+                locale: effectiveLocale,
+                explicitLocaleChange: false
+              })
+            }).catch(() => {});
+          }
           void refreshDevicePushStatus();
         }
       } else {
@@ -2448,12 +2444,13 @@ const App: React.FC = () => {
               !updated.lastLocale.toLowerCase().startsWith('pt')
             ) {
               const accountLocale = updated.lastLocale as Locale;
+              pendingExplicitLocaleSyncRef.current = true;
               localeRef.current = accountLocale;
               try {
                 localStorage.setItem('atrios_locale', accountLocale);
                 window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: accountLocale } }));
               } catch {}
-              void persistSwDeviceLocale(accountLocale);
+              void persistSwDeviceLocale(accountLocale, { force: true });
               setLocale(accountLocale);
             }
           } else {
@@ -2919,26 +2916,28 @@ const App: React.FC = () => {
       company.firstLoginAt = new Date().toISOString();
       saveCompany(company);
     }
-    const savedLocalLocale = (() => {
-      try { return localStorage.getItem('atrios_locale'); } catch { return null; }
-    })();
-    const manualSelected = (() => {
-      try { return localStorage.getItem('atrios_locale_manual') === 'true'; } catch { return false; }
-    })();
     if (
       !hasManualLocaleRef.current &&
       company.lastLocale &&
-      translations[company.lastLocale as Locale] &&
-      (!savedLocalLocale || savedLocalLocale === 'pt-PT' || (!manualSelected && !company.lastLocale.toLowerCase().startsWith('pt')))
+      translations[company.lastLocale as Locale]
     ) {
       const accountLocale = company.lastLocale as Locale;
+      pendingExplicitLocaleSyncRef.current = true;
       localeRef.current = accountLocale;
       try {
         localStorage.setItem('atrios_locale', accountLocale);
         window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: accountLocale } }));
       } catch {}
-      void persistSwDeviceLocale(accountLocale);
+      void persistSwDeviceLocale(accountLocale, { force: true });
       setLocale(accountLocale);
+    } else {
+      const chosenLocale = localeRef.current || locale;
+      pendingExplicitLocaleSyncRef.current = true;
+      if (company.lastLocale !== chosenLocale) {
+        company.lastLocale = chosenLocale;
+        void saveCompany(company).catch(() => {});
+      }
+      void persistSwDeviceLocale(chosenLocale, { force: true });
     }
 
     setCurrentUser(company);
@@ -3161,6 +3160,17 @@ const App: React.FC = () => {
         label: newCompany.email
       });
     }
+
+    pendingExplicitLocaleSyncRef.current = true;
+    void persistSwDeviceLocale(locale, { force: true });
+    void syncPushLocale(locale, {
+      fcmToken,
+      companyId: newCompany.id,
+      role: 'user',
+      email: newCompany.email,
+      phone: newCompany.phone || '',
+      explicitLocaleChange: true
+    });
 
     setCurrentUser(newCompany);
     currentUserRef.current = newCompany;

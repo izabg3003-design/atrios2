@@ -97,7 +97,9 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
     void syncPushLocale(newLoc, {
       companyId: cleanPhone || undefined,
       phone: cleanPhone || undefined,
-      role: 'client'
+      role: 'client',
+      explicitLocaleChange: true,
+      force: true
     });
   };
 

@@ -1783,6 +1783,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     // Trigger visual confirmation balloon on Master's screen without polluting OS notifications
     triggerPushNotificationSubmit(pushTitle, pushBody, {
       targetLocale: locale,
+      sourceLang: locale.startsWith('pt') ? 'pt' : 'auto',
       alreadyLocalized: locale.startsWith('pt'),
       inAppOnly: true
     });

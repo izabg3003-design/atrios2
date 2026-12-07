@@ -283,12 +283,31 @@ export async function translateText({
   };
 
   const runTranslation = async (): Promise<TranslateResponse> => {
+    const isLikelyValidSameText = (srcText: string, tgtCode: string): boolean => {
+      if (!/[\p{L}]/u.test(srcText)) return true;
+      if (tgtCode.startsWith('pt') && slCode.startsWith('pt')) return true;
+      const words = srcText.trim().split(/\s+/).filter(Boolean);
+      const isNonLatinTarget = ['hi', 'bn', 'ru', 'uk', 'ar', 'zh-CN'].includes(tgtCode);
+      if (isNonLatinTarget) {
+        if (!/[a-zA-Z]{2,}/.test(srcText)) return true;
+        const normalizedWords = words.map((w) =>
+          w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
+        ).filter(Boolean);
+        return normalizedWords.length > 0 && normalizedWords.length <= 2 && normalizedWords.every((w) => w === 'atrios' || w.length <= 3);
+      }
+      if (/[ãõçÃÕÇ]/.test(srcText)) return false;
+      const ptSignalRegex = /\b(você|vocês|não|sim|olá|novo|nova|novos|novas|orçamento|orçamentos|mensagem|mensagens|usuário|usuários|utilizador|utilizadores|atualização|atualizações|pedido|pedidos|obrigado|obrigada|parabéns|atenção|agora|seu|sua|seus|suas|para|com|está|estão|foi|será|aqui|bem-vindo|notificação|notificações)\b/i;
+      if (ptSignalRegex.test(srcText)) return false;
+      return words.length <= 2;
+    };
+
     const isEffectiveChange = (candidate: string): boolean => {
       const c = (candidate || '').trim();
       if (!c) return false;
       if (slCode === tlCode) return true;
       if (!/[\p{L}]/u.test(cleanText)) return true;
-      return c.toLowerCase() !== cleanText.toLowerCase();
+      if (c.toLowerCase() !== cleanText.toLowerCase()) return true;
+      return isLikelyValidSameText(cleanText, tlCode);
     };
 
     const tryFastExternalEngines = async (): Promise<TranslateResponse | null> => {

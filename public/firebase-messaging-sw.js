@@ -1,6 +1,6 @@
-// Service Worker Unificado para Átrios App (v1.3.16)
+// Service Worker Unificado para Átrios App (v1.3.17)
 // Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
-const SW_VERSION = '1.3.16';
+const SW_VERSION = '1.3.17';
 
 const TAG_DEDUP_WINDOW_MS = 60000;
 const CONTENT_DEDUP_WINDOW_MS = 2500;
@@ -247,7 +247,10 @@ async function fetchTargetLocaleFromServer(data) {
         credentials: 'same-origin',
         signal: controller ? controller.signal : undefined
       });
-      if (!resp.ok) return '';
+      const contentType = (resp.headers && resp.headers.get('content-type')) || '';
+      if (!resp.ok || resp.redirected || !contentType.toLowerCase().includes('application/json')) {
+        return '';
+      }
       const json = await resp.json();
       return typeof json?.locale === 'string' ? json.locale.trim() : '';
     } finally {
@@ -307,6 +310,59 @@ async function getSwDeviceLocale(additionalData) {
   return clientInfo.locale || '';
 }
 
+function isSuspiciousUntranslatedInSw(cleanText, candidate, targetLang) {
+  const tl = String(targetLang || '').toLowerCase();
+  if (!candidate || tl.startsWith('pt')) return false;
+  if (candidate.toLowerCase() !== cleanText.toLowerCase()) return false;
+  const words = cleanText.trim().split(/\s+/).filter(Boolean);
+  const isNonLatin = ['hi', 'bn', 'ru', 'uk', 'ar', 'zh-cn', 'zh'].includes(tl);
+  if (isNonLatin) {
+    if (!/[a-zA-Z]{2,}/.test(cleanText)) return false;
+    const normWords = words
+      .map((w) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+      .filter(Boolean);
+    return !(normWords.length > 0 && normWords.length <= 2 && normWords.every((w) => w === 'atrios' || w.length <= 3));
+  }
+  if (/[ãõçÃÕÇ]/.test(cleanText)) return true;
+  const ptSignalRegex = /\b(você|vocês|não|sim|olá|novo|nova|novos|novas|orçamento|orçamentos|mensagem|mensagens|usuário|usuários|utilizador|utilizadores|atualização|atualizações|pedido|pedidos|obrigado|obrigada|parabéns|atenção|agora|seu|sua|seus|suas|para|com|está|estão|foi|será|aqui|bem-vindo|notificação|notificações)\b/i;
+  if (ptSignalRegex.test(cleanText)) return true;
+  return words.length > 2;
+}
+
+async function translateFieldViaPublicGoogleInSw(cleanText, sourceLang, targetLang) {
+  const sl = normalizeSwLang(sourceLang) || 'pt';
+  const tl = normalizeSwLang(targetLang) || 'en';
+  if (!tl || sl === tl) return '';
+
+  const runDirect = async (src) => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 3200) : null;
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(src)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(cleanText)}`;
+      const resp = await fetch(url, { signal: controller ? controller.signal : undefined });
+      if (!resp.ok) return '';
+      const data = await resp.json();
+      if (!Array.isArray(data) || !Array.isArray(data[0])) return '';
+      const parts = data[0].map((item) => (Array.isArray(item) ? item[0] : '')).filter((p) => typeof p === 'string' && p.length > 0);
+      return parts.join('').trim();
+    } catch {
+      return '';
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  let out = await runDirect(sl);
+  if ((!out || isSuspiciousUntranslatedInSw(cleanText, out, tl)) && sl === 'auto' && !tl.startsWith('pt')) {
+    const retried = await runDirect('pt');
+    if (retried) out = retried;
+  }
+  if (out && !isSuspiciousUntranslatedInSw(cleanText, out, tl)) {
+    return out;
+  }
+  return '';
+}
+
 async function translateFieldInSw(text, sourceLang, targetLang) {
   if (!text || !String(text).trim()) return text;
   const cleanText = String(text).trim();
@@ -317,7 +373,7 @@ async function translateFieldInSw(text, sourceLang, targetLang) {
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 6500) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
     try {
       const origin = (self.location && self.location.origin) ? self.location.origin : '';
       const resp = await fetch(`${origin}/api/translate`, {
@@ -333,17 +389,15 @@ async function translateFieldInSw(text, sourceLang, targetLang) {
         }),
         signal: controller ? controller.signal : undefined
       });
-      if (!resp.ok) {
+      const contentType = (resp.headers && resp.headers.get('content-type')) || '';
+      if (!resp.ok || resp.redirected || !contentType.toLowerCase().includes('application/json')) {
         if (attempt === 0) continue;
-        return text;
+        break;
       }
       const json = await resp.json();
       const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
-      const sameAsSource =
-        !String(targetLang || '').toLowerCase().startsWith('pt') &&
-        /[a-zA-Z]{2,}/.test(cleanText) &&
-        translated.toLowerCase() === cleanText.toLowerCase();
-      if (translated && json?.engine !== 'fallback' && !sameAsSource) {
+      const suspicious = isSuspiciousUntranslatedInSw(cleanText, translated, targetLang);
+      if (translated && json?.engine !== 'fallback' && !suspicious) {
         swTranslationCache.set(cacheKey, translated);
         if (swTranslationCache.size > 100) {
           const first = swTranslationCache.keys().next().value;
@@ -352,20 +406,35 @@ async function translateFieldInSw(text, sourceLang, targetLang) {
         return translated;
       }
       if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 200));
         continue;
       }
-      return translated || text;
+      if (translated && !suspicious) {
+        return translated;
+      }
+      break;
     } catch {
       if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 200));
         continue;
       }
-      return text;
+      break;
     } finally {
       if (timer) clearTimeout(timer);
     }
   }
+
+  // Contingency direct public translation if app backend is unreachable or behind proxy cookie-check redirect
+  const directTranslated = await translateFieldViaPublicGoogleInSw(cleanText, sourceLang || 'pt', targetLang);
+  if (directTranslated) {
+    swTranslationCache.set(cacheKey, directTranslated);
+    if (swTranslationCache.size > 100) {
+      const first = swTranslationCache.keys().next().value;
+      if (first) swTranslationCache.delete(first);
+    }
+    return directTranslated;
+  }
+
   return text;
 }
 

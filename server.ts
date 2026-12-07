@@ -153,17 +153,39 @@ async function translatePushContent(
       finalBody = (bRes as any)?.translatedText?.trim() || body;
     }
 
-    const titleOk = !cleanTitle || (tEngine && tEngine !== 'fallback');
-    const bodyOk = !cleanBody || (bEngine && bEngine !== 'fallback');
-    const isDifferentFromSource =
-      (!cleanTitle || finalTitle.toLowerCase() !== cleanTitle.toLowerCase()) ||
-      (!cleanBody || finalBody.toLowerCase() !== cleanBody.toLowerCase());
+    const isCognateOrBrand = (txt: string): boolean => {
+      const clean = (txt || '').trim();
+      if (!clean || !/[\p{L}]/u.test(clean)) return true;
+      const words = clean.split(/\s+/).filter(Boolean);
+      const isNonLatin = ['hi', 'bn', 'ru', 'uk', 'ar', 'zh-CN'].includes(targetCode);
+      if (isNonLatin) {
+        if (!/[a-zA-Z]{2,}/.test(clean)) return true;
+        const normWords = words.map((w) =>
+          w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
+        ).filter(Boolean);
+        return normWords.length > 0 && normWords.length <= 2 && normWords.every((w) => w === 'atrios' || w.length <= 3);
+      }
+      if (/[ãõçÃÕÇ]/.test(clean)) return false;
+      const ptSignalRegex = /\b(você|vocês|não|sim|olá|novo|nova|novos|novas|orçamento|orçamentos|mensagem|mensagens|usuário|usuários|utilizador|utilizadores|atualização|atualizações|pedido|pedidos|obrigado|obrigada|parabéns|atenção|agora|seu|sua|seus|suas|para|com|está|estão|foi|será|aqui|bem-vindo|notificação|notificações)\b/i;
+      if (ptSignalRegex.test(clean)) return false;
+      return words.length <= 2;
+    };
+
+    const tChanged = Boolean(cleanTitle && finalTitle.toLowerCase() !== cleanTitle.toLowerCase());
+    const bChanged = Boolean(cleanBody && finalBody.toLowerCase() !== cleanBody.toLowerCase());
+    const titleOk = !cleanTitle || (tEngine && tEngine !== 'fallback') || isCognateOrBrand(cleanTitle);
+    const bodyOk = !cleanBody || (bEngine && bEngine !== 'fallback') || isCognateOrBrand(cleanBody);
     const actuallyDiff =
       !hasLetters ||
       (sourceLangRaw !== 'auto' && targetCode === sourceCode) ||
-      isDifferentFromSource;
+      tChanged ||
+      bChanged ||
+      (isCognateOrBrand(cleanTitle) && isCognateOrBrand(cleanBody));
+    const atLeastOneRealTranslation =
+      Boolean(tEngine && tEngine !== 'fallback' && tChanged) ||
+      Boolean(bEngine && bEngine !== 'fallback' && bChanged);
 
-    const isTranslated = Boolean(titleOk && bodyOk && actuallyDiff);
+    const isTranslated = Boolean((titleOk && bodyOk && actuallyDiff) || atLeastOneRealTranslation);
     if (!isTranslated) {
       return { title, body, translated: false };
     }
@@ -3144,20 +3166,33 @@ async function startServer() {
     });
 
     const fcmTokensToRemove: string[] = [];
-    const fcmGroupsByLang = new Map<string, string[]>();
+    const fcmGroupsByLang = new Map<string, any[]>();
     filteredFcm.forEach((sub) => {
       if (!sub?.token) return;
       const langCode = skipTranslation ? sourceCode : normalizePushTargetLocale(sub?.locale);
       const group = fcmGroupsByLang.get(langCode) || [];
-      group.push(sub.token);
+      group.push(sub);
       fcmGroupsByLang.set(langCode, group);
     });
 
     const fcmPromise = (async () => {
       if (fcmGroupsByLang.size > 0) {
         await Promise.all(
-          Array.from(fcmGroupsByLang.entries()).map(async ([langCode, groupTokens]) => {
+          Array.from(fcmGroupsByLang.entries()).map(async ([langCode, groupSubs]) => {
             try {
+              const groupTokens = groupSubs.map((s) => s.token).filter(Boolean);
+              const distinctCompanies = Array.from(
+                new Set(
+                  groupSubs
+                    .map((s) => String(s?.companyId || '').trim())
+                    .filter((id) => id && id.toLowerCase() !== 'guest' && id.toLowerCase() !== 'master')
+                )
+              );
+              const distinctEmails = Array.from(
+                new Set(groupSubs.map((s) => String(s?.email || '').trim()).filter(Boolean))
+              );
+              const sharedSubComp = distinctCompanies.length === 1 ? distinctCompanies[0] : '';
+              const sharedSubEmail = distinctEmails.length === 1 ? distinctEmails[0] : '';
               const isTranslated = skipTranslation || translatedLangSet.has(langCode);
               const entry = (!skipTranslation && isTranslated) ? translationsMap[langCode] : null;
               const loc = {
@@ -3167,6 +3202,8 @@ async function startServer() {
               const effectiveTargetLocale = (skipTranslation || isTranslated) ? langCode : sourceCode;
               const transPayloadStr = serializedFcmTranslations;
               const fcmDataPayload: Record<string, any> = {
+                ...(sharedSubComp && !normalizedExtraData?.companyId ? { companyId: sharedSubComp } : {}),
+                ...(sharedSubEmail && !normalizedExtraData?.email ? { email: sharedSubEmail } : {}),
                 ...normalizedExtraData,
                 sourceLang,
                 targetLocale: effectiveTargetLocale,
