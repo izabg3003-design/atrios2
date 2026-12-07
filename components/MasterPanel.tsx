@@ -1583,8 +1583,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     const targetCompanyId = selectedCompanyId;
     setNewMessage('');
 
-    const targetComp = companies.find(c => c.id === targetCompanyId);
-    let targetLocale = (targetComp?.lastLocale as string) || 'pt-PT';
+    const targetComp = companies.find(c => String(c.id) === String(targetCompanyId));
+    let targetLocale = (targetComp?.lastLocale as string) || (targetComp as any)?.last_locale || 'pt-PT';
 
     const msgId = Math.random().toString(36).substr(2, 9);
     const msg: SupportMessage = {
@@ -1623,7 +1623,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             .catch(() => null),
           supabase.from('companies').select('lastLocale').eq('id', targetCompanyId).maybeSingle()
         ]),
-        new Promise<[null, null]>((resolve) => setTimeout(() => resolve([null, null]), 900))
+        new Promise<[null, null]>((resolve) => setTimeout(() => resolve([null, null]), 2000))
       ]);
       const subLoc = (subLocaleRes as any)?.locale;
       const freshLoc = (freshCompRes as any)?.data?.lastLocale;
@@ -1639,13 +1639,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     let translatedForUser = messageText;
     const masterLang = normalizeChatLang(locale);
     const userLang = normalizeChatLang(targetLocale);
+    const sourceForTranslation = masterLang === 'pt' ? 'pt' : 'auto';
 
-    if (userLang !== masterLang) {
+    if (userLang !== masterLang || masterLang !== 'pt') {
       setIsTranslating(true);
       try {
         const translated = await Promise.race([
-          translateMessage(messageText, targetLocale, locale, 'general'),
-          new Promise<string>((resolve) => setTimeout(() => resolve(messageText), 3000))
+          translateMessage(messageText, targetLocale, sourceForTranslation, 'general'),
+          new Promise<string>((resolve) => setTimeout(() => resolve(messageText), 5000))
         ]);
         if (translated && translated.trim()) {
           translatedForUser = translated.trim();

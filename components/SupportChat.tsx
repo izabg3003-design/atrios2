@@ -155,22 +155,18 @@ const SupportChat: React.FC<SupportChatProps> = ({ company, locale, messages, on
     }
 
     if (toTranslate.length > 0) {
-      Promise.all(
-        toTranslate.map(async (m) => {
-          const key = `${m.id}::${targetShort}`;
-          const translated = await translateChatMessageCached(m.id, m.content, locale, 'auto');
-          return { key, translated, original: m.content };
-        })
-      ).then((results) => {
-        if (cancelled) return;
-        const updates: Record<string, string> = {};
-        results.forEach(({ key, translated }) => {
-          if (translated) updates[key] = translated;
-        });
-        if (Object.keys(updates).length > 0) {
-          setLiveTranslations(prev => ({ ...prev, ...updates }));
-        }
-      }).catch(() => {});
+      toTranslate.forEach((m) => {
+        const key = `${m.id}::${targetShort}`;
+        translateChatMessageCached(m.id, m.content, locale, 'auto')
+          .then((translated) => {
+            if (cancelled || !translated) return;
+            setLiveTranslations(prev => {
+              if (prev[key] === translated) return prev;
+              return { ...prev, [key]: translated };
+            });
+          })
+          .catch(() => {});
+      });
     }
 
     return () => {
@@ -208,7 +204,7 @@ const SupportChat: React.FC<SupportChatProps> = ({ company, locale, messages, on
       try {
         const translated = await Promise.race([
           translateMessage(messageText, 'pt-PT', locale, 'general'),
-          new Promise<string>((resolve) => setTimeout(() => resolve(messageText), 3000))
+          new Promise<string>((resolve) => setTimeout(() => resolve(messageText), 5000))
         ]);
         if (translated && translated.trim()) {
           translatedForMaster = translated.trim();

@@ -296,7 +296,7 @@ export async function translateText({
         return normalizedWords.length > 0 && normalizedWords.length <= 2 && normalizedWords.every((w) => w === 'atrios' || w.length <= 3);
       }
       if (/[ãõçÃÕÇ]/.test(srcText)) return false;
-      const ptSignalRegex = /\b(você|vocês|não|sim|olá|novo|nova|novos|novas|orçamento|orçamentos|mensagem|mensagens|usuário|usuários|utilizador|utilizadores|atualização|atualizações|pedido|pedidos|obrigado|obrigada|parabéns|atenção|agora|seu|sua|seus|suas|para|com|está|estão|foi|será|aqui|bem-vindo|notificação|notificações)\b/i;
+      const ptSignalRegex = /\b(você|vocês|não|sim|olá|oi|tudo|bom|boa|dia|tarde|noite|bem|como|posso|ajudar|ajuda|preciso|desculpa|desculpe|por favor|novo|nova|novos|novas|orçamento|orçamentos|mensagem|mensagens|usuário|usuários|utilizador|utilizadores|atualização|atualizações|pedido|pedidos|obrigado|obrigada|parabéns|atenção|agora|seu|sua|seus|suas|para|com|está|estão|foi|será|aqui|bem-vindo|notificação|notificações)\b/i;
       if (ptSignalRegex.test(srcText)) return false;
       return words.length <= 2;
     };
@@ -372,8 +372,8 @@ export async function translateText({
       return null;
     };
 
-    // For push notifications, prefer ultra-fast external translation (<80ms) first to avoid Gemini timeouts across 7+ parallel languages
-    if (context === 'notification') {
+    // For push notifications and live support chat, prefer ultra-fast external translation (<80ms) first to avoid Gemini timeouts
+    if (context === 'notification' || context === 'general' || context === 'chat') {
       const fastRes = await tryFastExternalEngines();
       if (fastRes) return fastRes;
     }
