@@ -1652,7 +1652,7 @@ const App: React.FC = () => {
             triggerPushNotificationSubmit(
               locSys.trialExpiredTitle,
               locSys.trialExpiredBody,
-              { alreadyLocalized: true }
+              { alreadyLocalized: true, tag: `sub-expired-${u.id}-${expiryDate.getTime()}` }
             );
             alert(locSys.trialExpiredAlert);
           }
@@ -1689,7 +1689,7 @@ const App: React.FC = () => {
             triggerPushNotificationSubmit(
               locSys.expiryWarningTitle,
               locSys.expiryWarningBody(planLabel, remainingLabel),
-              { alreadyLocalized: true }
+              { alreadyLocalized: true, tag: `sub-warning-${u.id}-${expiryDate.getTime()}` }
             );
             sessionStorage.setItem('notified_expiry_push', expiryPushKey);
           }
@@ -2197,10 +2197,14 @@ const App: React.FC = () => {
                   if (expiredNotifiedKeyRef.current !== notifyKey) {
                     expiredNotifiedKeyRef.current = notifyKey;
                     const locSys = getSystemStrings(localeRef.current);
+                    const expTs = curr.subscriptionExpiresAt ? new Date(curr.subscriptionExpiresAt).getTime() : 0;
                     triggerPushNotificationSubmit(
                       locSys.trialExpiredTitle,
                       locSys.trialExpiredBody,
-                      { alreadyLocalized: true }
+                      {
+                        alreadyLocalized: true,
+                        ...(expTs && !isNaN(expTs) ? { tag: `sub-expired-${curr.id}-${expTs}` } : {})
+                      }
                     );
                     alert(locSys.trialExpiredAlert);
                   }

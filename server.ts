@@ -1012,6 +1012,86 @@ async function startServer() {
   });
 
   // Webhook needs raw body - MUST be before express.json()
+  let dispatchPushBroadcastRef: ((title: string, body: string, targetAudience: string, extraData?: any) => Promise<any>) | null = null;
+  const expiryPushLogFilePath = path.join(process.cwd(), "expiry_push_sent.json");
+  const sentExpiryPushLog = new Map<string, number>();
+  try {
+    if (fs.existsSync(expiryPushLogFilePath)) {
+      const parsedLog = JSON.parse(fs.readFileSync(expiryPushLogFilePath, "utf8"));
+      if (parsedLog && typeof parsedLog === "object" && !Array.isArray(parsedLog)) {
+        Object.entries(parsedLog).forEach(([k, v]) => {
+          if (typeof v === "number" && Number.isFinite(v)) sentExpiryPushLog.set(k, v);
+        });
+      }
+    }
+  } catch {}
+
+  const hasSentExpiryPush = (key: string): boolean => Boolean(key && sentExpiryPushLog.has(key));
+  const markExpiryPushSent = (key: string) => {
+    if (!key) return;
+    const now = Date.now();
+    sentExpiryPushLog.set(key, now);
+    if (sentExpiryPushLog.size > 500) {
+      const cutoff = now - 90 * 24 * 60 * 60 * 1000;
+      for (const [k, ts] of sentExpiryPushLog.entries()) {
+        if (ts < cutoff) sentExpiryPushLog.delete(k);
+      }
+    }
+    try {
+      fs.writeFileSync(expiryPushLogFilePath, JSON.stringify(Object.fromEntries(sentExpiryPushLog.entries())), "utf8");
+    } catch {}
+  };
+
+  const formatPtRemainingTime = (ms: number): string => {
+    if (ms < 60 * 60 * 1000) {
+      const mins = Math.max(1, Math.ceil(ms / (60 * 1000)));
+      return `${mins} min`;
+    }
+    if (ms < 24 * 60 * 60 * 1000) {
+      const hours = Math.max(1, Math.ceil(ms / (60 * 60 * 1000)));
+      return `${hours} ${hours === 1 ? "hora" : "horas"}`;
+    }
+    const days = Math.max(1, Math.ceil(ms / (24 * 60 * 60 * 1000)));
+    return `${days} ${days === 1 ? "dia" : "dias"}`;
+  };
+
+  const dispatchSubscriptionPushEvent = async (params: {
+    companyId: string;
+    email?: string;
+    kind: "warning" | "warning24h" | "expired";
+    expMs: number;
+    plan?: string;
+    remainingMs?: number;
+  }) => {
+    const { companyId, email, kind, expMs, plan = "", remainingMs = 0 } = params;
+    if (!companyId || !expMs || !dispatchPushBroadcastRef) return;
+    const key = `${kind}:${companyId}:${expMs}`;
+    if (hasSentExpiryPush(key)) return;
+    markExpiryPushSent(key);
+
+    const isAnnual = plan.toLowerCase().includes("annual") || plan.toLowerCase().includes("anual");
+    const planLabel = isAnnual ? "Anual" : "Mensal";
+    const isExpired = kind === "expired";
+    const title = isExpired ? "Período Expirado ❌" : "Aviso de Assinatura ⏳";
+    const body = isExpired
+      ? "O seu tempo expirou e a sua conta foi revertida para o plano Grátis."
+      : `A sua assinatura ${planLabel} expira em ${formatPtRemainingTime(remainingMs)}! Renove para não perder o acesso.`;
+    const tag = isExpired ? `sub-expired-${companyId}-${expMs}` : `sub-warning-${companyId}-${expMs}`;
+
+    try {
+      await dispatchPushBroadcastRef(title, body, companyId, {
+        companyId,
+        ...(email ? { email } : {}),
+        type: isExpired ? "subscription_expired" : "subscription_expiring",
+        sourceLang: "pt",
+        url: "/?tab=plans",
+        tag
+      });
+    } catch (err) {
+      console.warn(`[Expiry Push Dispatch Error] (${key})`, err);
+    }
+  };
+
   app.post(
     "/api/webhook",
     express.raw({ type: "application/json" }),
@@ -1077,6 +1157,22 @@ async function startServer() {
                 total_amount: amountTotal,
                 date: new Date().toISOString()
               });
+
+              if (dispatchPushBroadcastRef) {
+                const planDisplay = isAnn ? "Premium Anual" : "Premium Mensal";
+                dispatchPushBroadcastRef(
+                  "🎉 Assinatura Ativada!",
+                  `Parabéns! O seu plano ${planDisplay} já está ativo no Átrios App.`,
+                  companyId,
+                  { companyId, type: "subscription_activated", sourceLang: "pt", url: "/?tab=plans", tag: `sub-activated-${session.id}` }
+                ).catch(() => {});
+                dispatchPushBroadcastRef(
+                  "💰 Nova Venda Confirmada! 🎉",
+                  `A empresa "${companyName}" concluiu o pagamento do plano ${planDisplay} (€${amountTotal.toFixed(2)}).`,
+                  "master",
+                  { companyId, type: "sale_confirmed", sourceLang: "pt", url: "/?view=master", tag: `sale-confirmed-${session.id}` }
+                ).catch(() => {});
+              }
             } catch (txErr) {
               console.error("Error recording transaction in webhook:", txErr);
             }
@@ -1115,12 +1211,30 @@ async function startServer() {
         }
         case "customer.subscription.deleted": {
           const subscription = event.data.object as Stripe.Subscription;
+          const { data: cancelledRows } = await supabase
+            .from("companies")
+            .select("id, email, plan, subscriptionExpiresAt, subscription_expires_at")
+            .eq("stripe_subscription_id", subscription.id);
           const { error } = await supabase
             .from("companies")
-            .update({ plan: "FREE", stripe_subscription_id: null })
+            .update({ plan: "free", stripe_subscription_id: null, subscription_expires_at: null })
             .eq("stripe_subscription_id", subscription.id);
           
           if (error) console.error("Error reverting company to free plan:", error);
+          if (Array.isArray(cancelledRows)) {
+            for (const row of cancelledRows) {
+              if (!row?.id) continue;
+              const rawExp = row.subscriptionExpiresAt || row.subscription_expires_at;
+              const expMs = (rawExp && !isNaN(new Date(rawExp).getTime())) ? new Date(rawExp).getTime() : Date.now();
+              void dispatchSubscriptionPushEvent({
+                companyId: String(row.id),
+                email: row.email ? String(row.email) : undefined,
+                kind: "expired",
+                expMs,
+                plan: String(row.plan || "")
+              });
+            }
+          }
           break;
         }
       }
@@ -1596,35 +1710,7 @@ async function startServer() {
     return res.json({ success: true, lastSeenMap: snapshot });
   });
 
-  // Verificação automática no servidor de planos/testes expirados -> reverte para Grátis
-  const runExpiredSubscriptionsSweep = async () => {
-    try {
-      const { data, error } = await supabase
-        .from("companies")
-        .select("id, plan, subscriptionExpiresAt")
-        .neq("plan", "free")
-        .not("subscriptionExpiresAt", "is", null);
-      if (error || !Array.isArray(data)) return;
-      const nowMs = Date.now();
-      for (const row of data) {
-        if (!row?.id || !row?.subscriptionExpiresAt) continue;
-        const expMs = new Date(row.subscriptionExpiresAt).getTime();
-        if (!isNaN(expMs) && expMs <= nowMs) {
-          await supabase
-            .from("companies")
-            .update({
-              plan: "free",
-              subscriptionExpiresAt: null,
-              canEditSensitiveData: false,
-              unlockRequested: false
-            })
-            .eq("id", row.id);
-        }
-      }
-    } catch {}
-  };
-  setTimeout(() => { void runExpiredSubscriptionsSweep(); }, 5000);
-  setInterval(() => { void runExpiredSubscriptionsSweep(); }, 30000);
+  // Monitor automático de expiração de planos/testes encontra-se abaixo após sendPushBroadcast (runSubscriptionExpiryMonitor)
 
   // =========================================================================
   // SISTEMA HÍBRIDO DE CONTINGÊNCIA (Fallback quando Supabase excede cota)
@@ -3263,9 +3349,154 @@ async function startServer() {
     };
   };
 
+  dispatchPushBroadcastRef = sendPushBroadcast;
+
+  // Monitor automático no servidor de planos e testes a expirar / expirados -> envia push mesmo com o app fechado
+  const runSubscriptionExpiryMonitor = async () => {
+    try {
+      const candidateById = new Map<string, any>();
+
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        const { data, error } = await supabase
+          .from("companies")
+          .select("*")
+          .neq("plan", "free");
+        if (!error && Array.isArray(data)) {
+          data.forEach((row: any) => {
+            if (row?.id) candidateById.set(String(row.id), row);
+          });
+        }
+      }
+
+      const hybridList = getHybridCompanies();
+      let hybridDirty = false;
+      hybridList.forEach((h: any) => {
+        if (!h?.id) return;
+        const existing = candidateById.get(String(h.id));
+        if (!existing) {
+          candidateById.set(String(h.id), h);
+        } else {
+          const existingExp = existing.subscriptionExpiresAt || existing.subscription_expires_at || existing.subscriptionexpiresat;
+          const hybridExp = h.subscriptionExpiresAt || h.subscription_expires_at;
+          if (!existingExp && hybridExp) {
+            candidateById.set(String(h.id), { ...existing, subscriptionExpiresAt: hybridExp });
+          }
+        }
+      });
+
+      const nowMs = Date.now();
+      for (const row of candidateById.values()) {
+        const rawPlan = String(row?.plan || "").trim();
+        const planLower = rawPlan.toLowerCase();
+        if (!rawPlan || planLower === "free" || planLower === "gratis" || planLower === "grátis" || planLower === "master") {
+          continue;
+        }
+        const rawExp = row.subscriptionExpiresAt || row.subscription_expires_at || row.subscriptionexpiresat;
+        if (!rawExp) continue;
+        const expMs = new Date(rawExp).getTime();
+        if (isNaN(expMs)) continue;
+
+        const companyId = String(row.id);
+        const companyEmail = row.email ? String(row.email).trim() : undefined;
+        const diffTime = expMs - nowMs;
+
+        if (diffTime <= 0) {
+          // Expirado -> Reverter para Grátis no Supabase e no arquivo híbrido + Notificar via WebPush/FCM
+          if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+            const { error: updErr } = await supabase
+              .from("companies")
+              .update({
+                plan: "free",
+                subscriptionExpiresAt: null,
+                canEditSensitiveData: false,
+                unlockRequested: false
+              })
+              .eq("id", companyId);
+            if (updErr) {
+              await supabase
+                .from("companies")
+                .update({
+                  plan: "free",
+                  subscription_expires_at: null,
+                  can_edit_sensitive_data: false,
+                  unlock_requested: false
+                })
+                .eq("id", companyId)
+                .then(() => {}, () => {});
+            }
+          }
+
+          const hIdx = hybridList.findIndex((h: any) => String(h?.id) === companyId);
+          if (hIdx > -1 && String(hybridList[hIdx]?.plan || "").toLowerCase() !== "free") {
+            hybridList[hIdx] = {
+              ...hybridList[hIdx],
+              plan: "free",
+              subscriptionExpiresAt: undefined,
+              canEditSensitiveData: false,
+              unlockRequested: false
+            };
+            hybridDirty = true;
+          }
+
+          await dispatchSubscriptionPushEvent({
+            companyId,
+            email: companyEmail,
+            kind: "expired",
+            expMs,
+            plan: rawPlan
+          });
+        } else {
+          // Aviso antes de expirar (funciona tanto para planos normais quanto para testes rápidos de 2 minutos)
+          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          const isAnnual = planLower.includes("annual") || planLower.includes("anual");
+          const updatedOrActivatedMs = new Date(row.updated_at || row.updatedAt || row.firstLoginAt || row.createdAt || 0).getTime() || 0;
+          const totalGrantDurationMs = (updatedOrActivatedMs > 0 && expMs > updatedOrActivatedMs) ? (expMs - updatedOrActivatedMs) : 0;
+          const isQuickTest = (totalGrantDurationMs > 0 && totalGrantDurationMs <= 10 * 60 * 1000) || (diffTime <= 150 * 1000 && !hasSentExpiryPush(`warn:${companyId}:${expMs}`));
+
+          const shouldWarnNow = isQuickTest
+            ? diffTime <= 70 * 1000
+            : (isAnnual ? diffDays <= 30 : diffDays <= 5);
+
+          if (shouldWarnNow && !hasSentExpiryPush(`warn:${companyId}:${expMs}`)) {
+            await dispatchSubscriptionPushEvent({
+              companyId,
+              email: companyEmail,
+              kind: "warning",
+              expMs,
+              plan: rawPlan,
+              remainingMs: diffTime
+            });
+          } else if (
+            !isQuickTest &&
+            diffTime <= 24 * 60 * 60 * 1000 &&
+            totalGrantDurationMs > 48 * 60 * 60 * 1000 &&
+            !hasSentExpiryPush(`warn24h:${companyId}:${expMs}`)
+          ) {
+            await dispatchSubscriptionPushEvent({
+              companyId,
+              email: companyEmail,
+              kind: "warning24h",
+              expMs,
+              plan: rawPlan,
+              remainingMs: diffTime
+            });
+          }
+        }
+      }
+
+      if (hybridDirty) {
+        saveHybridCompanies(hybridList);
+      }
+    } catch (err) {
+      console.warn("[Expiry Monitor Error]", err);
+    }
+  };
+  setTimeout(() => { void runSubscriptionExpiryMonitor(); }, 4000);
+  setInterval(() => { void runSubscriptionExpiryMonitor(); }, 15000);
+
   // 3. Enviar notificação push em transmissão geral (mesmo com app fechado)
   app.post("/api/push/send-broadcast", requireMasterAuth, async (req, res) => {
-    const { title, body, targetAudience, url, sourceLang, skipTranslation } = req.body;
+    const { title, body, targetAudience, url, sourceLang, skipTranslation, tag } = req.body;
     if (!title || !body) {
       return res.status(400).json({ error: "Missing required fields: title and body" });
     }
@@ -3276,7 +3507,8 @@ async function startServer() {
       const result = await sendPushBroadcast(title, body, targetAudience || 'all', {
         url: url || '/',
         sourceLang: sourceLang || 'pt',
-        skipTranslation: Boolean(skipTranslation)
+        skipTranslation: Boolean(skipTranslation),
+        ...(tag ? { tag } : {})
       });
       return res.json({ success: true, status: "delivered", ...result });
     } catch (err: any) {
@@ -3287,7 +3519,7 @@ async function startServer() {
 
   // 3.1 Notificação geral para todos (Master, Usuários e Clientes)
   app.post("/api/push/notify-all", requireMasterAuth, async (req, res) => {
-    const { title, body, url, sourceLang, skipTranslation } = req.body;
+    const { title, body, url, sourceLang, skipTranslation, tag } = req.body;
     if (!title || !body) {
       return res.status(400).json({ error: "Missing required fields: title and body" });
     }
@@ -3297,7 +3529,8 @@ async function startServer() {
       const result = await sendPushBroadcast(title, body, 'all', {
         url: url || '/',
         sourceLang: sourceLang || 'pt',
-        skipTranslation: Boolean(skipTranslation)
+        skipTranslation: Boolean(skipTranslation),
+        ...(tag ? { tag } : {})
       });
       return res.json({ success: true, status: "delivered", ...result });
     } catch (err: any) {
@@ -3373,10 +3606,18 @@ async function startServer() {
 
   // 3.3 Notificação direcionada a um Usuário / Empresa específico
   app.post("/api/push/notify-user", async (req, res) => {
-    const { companyId, email, title, body, url, sourceLang, skipTranslation } = req.body;
+    const { companyId, email, title, body, url, sourceLang, skipTranslation, tag, dedupEventKey } = req.body;
     const target = email || companyId;
     if (!target || !title || !body) {
       return res.status(400).json({ error: "Missing required fields: companyId/email, title and body" });
+    }
+
+    if (typeof dedupEventKey === 'string' && dedupEventKey.trim()) {
+      const cleanKey = dedupEventKey.trim();
+      if (hasSentExpiryPush(cleanKey)) {
+        return res.json({ success: true, status: "deduplicated" });
+      }
+      markExpiryPushSent(cleanKey);
     }
 
     console.log(`[PWA User Notify] Push for User '${companyId || email}': "${title}"`);
@@ -3387,7 +3628,8 @@ async function startServer() {
       email,
       companyId,
       sourceLang: sourceLang || 'pt',
-      skipTranslation: Boolean(skipTranslation)
+      skipTranslation: Boolean(skipTranslation),
+      ...(tag ? { tag } : {})
     }).catch(err => {
       console.error("[PWA User Notify Error]", err);
     });
@@ -3395,7 +3637,7 @@ async function startServer() {
 
   // 3.4 Notificação direcionada a um Cliente específico (por telefone, email ou código)
   app.post("/api/push/notify-client", async (req, res) => {
-    const { clientPhone, clientEmail, clientId, title, body, url, sourceLang, skipTranslation } = req.body;
+    const { clientPhone, clientEmail, clientId, title, body, url, sourceLang, skipTranslation, tag } = req.body;
     const target = clientPhone || clientEmail || clientId;
     if (!target || !title || !body) {
       return res.status(400).json({ error: "Missing required fields: clientPhone/clientEmail/clientId, title and body" });
@@ -3410,7 +3652,8 @@ async function startServer() {
       clientEmail,
       clientId,
       sourceLang: sourceLang || 'pt',
-      skipTranslation: Boolean(skipTranslation)
+      skipTranslation: Boolean(skipTranslation),
+      ...(tag ? { tag } : {})
     }).catch(err => {
       console.error("[PWA Client Notify Error]", err);
     });

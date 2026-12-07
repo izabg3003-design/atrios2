@@ -595,6 +595,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             canEditSensitiveData: false,
             unlockRequested: false
           }).eq('id', updatedCompany.id).then(() => {}, () => {});
+          if (isExpired && rawExp) {
+            const expTime = new Date(rawExp).getTime();
+            if (!isNaN(expTime)) {
+              notifyCompanyExpiredPush(updatedCompany, expTime);
+            }
+          }
         }
       }
 
@@ -626,6 +632,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               unlockRequested: false
             }).eq('id', company.id).then(() => {}, () => {});
           }
+          notifyCompanyExpiredPush(company, expiryDate.getTime());
           updatedAny = true;
           return updated;
         }
@@ -1325,6 +1332,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 }).eq('id', company.id).then(() => {}, () => {});
               }
               broadcastUnlockStatus(company.id, false);
+              notifyCompanyExpiredPush(company, expTime);
               return downgraded;
             }
           }
@@ -1860,6 +1868,24 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     });
   };
 
+  const notifyCompanyExpiredPush = (company: Company, expMs: number) => {
+    if (!company?.id || !expMs || isNaN(expMs)) return;
+    fetch('/api/push/notify-user', {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        companyId: company.id,
+        email: company.email,
+        title: 'Período Expirado ❌',
+        body: 'O seu tempo expirou e a sua conta foi revertida para o plano Grátis.',
+        sourceLang: 'pt',
+        url: '/?tab=plans',
+        tag: `sub-expired-${company.id}-${expMs}`,
+        dedupEventKey: `expired:${company.id}:${expMs}`
+      })
+    }).catch(() => {});
+  };
+
   const broadcastUnlockStatus = (companyId: string, canEdit: boolean) => {
     try {
       const ch = supabase.channel(`user-company-${companyId}`);
@@ -1962,6 +1988,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           companyId: company.id,
+          email: company.email,
           title: newCanEdit ? "Acesso Liberado! 🔑" : "Acesso Bloqueado 🔒",
           body: content,
           sourceLang: 'pt'
@@ -1975,7 +2002,21 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   };
 
   const toggleBlock = async (company: Company) => { 
-    await saveCompany({ ...company, isBlocked: !company.isBlocked }); 
+    const willBlock = !company.isBlocked;
+    await saveCompany({ ...company, isBlocked: willBlock }); 
+    fetch('/api/push/notify-user', {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        companyId: company.id,
+        email: company.email,
+        title: willBlock ? 'Conta Suspensa ⚠️' : 'Conta Reativada! ✅',
+        body: willBlock
+          ? 'A sua conta foi temporariamente suspensa pelo suporte. Entre em contacto para mais informações.'
+          : 'A sua conta foi reativada pelo suporte e já pode aceder normalmente ao Átrios App!',
+        sourceLang: 'pt'
+      })
+    }).catch(() => {});
     loadData(); 
   };
 
@@ -1996,6 +2037,17 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         alert(data.error || 'Erro ao alterar a senha no servidor.');
         return;
       }
+      fetch('/api/push/notify-user', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          companyId: showResetPassModal.id,
+          email: showResetPassModal.email,
+          title: 'Senha Atualizada! 🔑',
+          body: 'A sua senha de acesso foi atualizada pelo suporte do Átrios App.',
+          sourceLang: 'pt'
+        })
+      }).catch(() => {});
       loadData();
       setShowResetPassModal(null);
       setNewPassValue('');
@@ -2043,6 +2095,18 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       } catch (e) { console.warn("Direct update error:", e); }
 
       broadcastUnlockStatus(company.id, false);
+      fetch('/api/push/notify-user', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          companyId: company.id,
+          email: company.email,
+          title: 'Plano Revertido para Grátis 🔒',
+          body: 'A sua assinatura/teste foi encerrada e a sua conta voltou para o plano Grátis.',
+          sourceLang: 'pt',
+          url: '/?tab=plans'
+        })
+      }).catch(() => {});
 
       setCompanies(prev => {
         const next = prev.map(c => c.id === company.id ? updated : c);
@@ -2081,6 +2145,22 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     } catch (e) { console.warn("Direct update error:", e); }
 
     broadcastUnlockStatus(company.id, currentCanEdit);
+    const planLabelPt = isAnn ? 'Premium Anual' : 'Premium Mensal';
+    const durationLabelPt = minutes === 2
+      ? '2 minutos (Teste Rápido)'
+      : `${Math.max(1, Math.round(minutes / (24 * 60)))} dias`;
+    fetch('/api/push/notify-user', {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        companyId: company.id,
+        email: company.email,
+        title: 'Assinatura Ativada! 🚀',
+        body: `O seu plano ${planLabelPt} foi ativado pelo suporte por ${durationLabelPt}. Aproveite todos os recursos do Átrios App!`,
+        sourceLang: 'pt',
+        url: '/?tab=plans'
+      })
+    }).catch(() => {});
 
     setCompanies(prev => {
       const next = prev.map(c => c.id === company.id ? updated : c);

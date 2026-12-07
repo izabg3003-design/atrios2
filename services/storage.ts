@@ -1602,19 +1602,17 @@ export const notifyJobOwnerNewCandidate = async (candidate: Partial<Candidate>, 
 
     console.log(`[Push Candidate] Notificando empresa '${job.companyId}' sobre o candidato '${candidateName}'...`);
 
-    // 1. Notificação Push no servidor (Web Push VAPID + Firebase FCM) quando há sessão autenticada
-    if (getAuthToken()) {
-      fetch('/api/push/notify-user', {
-        method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          companyId: job.companyId,
-          title,
-          body,
-          sourceLang: 'pt'
-        })
-      }).catch(err => console.warn('[Push Candidate Error]', err));
-    }
+    // 1. Notificação Push no servidor (Web Push VAPID + Firebase FCM) mesmo com o app fechado
+    fetch('/api/push/notify-user', {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        companyId: job.companyId,
+        title,
+        body,
+        sourceLang: 'pt'
+      })
+    }).catch(err => console.warn('[Push Candidate Error]', err));
 
     // 2. Transmissão em tempo real via Supabase Realtime Channel
     try {
