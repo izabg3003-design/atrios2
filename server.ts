@@ -1629,8 +1629,8 @@ async function startServer() {
     }
   };
 
-  // Sincronizar empresa para armazenamento de contingência local do servidor
-  app.post("/api/hybrid/sync-company", (req, res) => {
+  // Sincronizar empresa para armazenamento de contingência local do servidor (+ backfill seguro no Supabase se faltar senha/createdAt)
+  app.post("/api/hybrid/sync-company", async (req, res) => {
     try {
       const company = req.body?.company;
       if (!company || !company.id) {
@@ -1644,20 +1644,41 @@ async function startServer() {
         (normEmail && c.email && String(c.email).toLowerCase().trim() === normEmail)
       );
 
+      const incomingPass = typeof company.password === 'string' && company.password.length > 0 ? company.password : "";
+      const resolvedCreatedAt = company.createdAt || company.created_at || company.firstLoginAt || new Date().toISOString();
+
       if (idx > -1) {
         const existingPass = companies[idx]?.password ? String(companies[idx].password) : "";
-        const incomingPass = company.password ? String(company.password) : "";
         companies[idx] = {
           ...companies[idx],
           ...company,
           password: incomingPass || existingPass,
+          createdAt: companies[idx]?.createdAt || resolvedCreatedAt,
           updatedAt: new Date().toISOString()
         };
       } else {
-        companies.push({ ...company, updatedAt: new Date().toISOString() });
+        companies.push({ ...company, createdAt: resolvedCreatedAt, updatedAt: new Date().toISOString() });
       }
 
       saveHybridCompanies(companies);
+
+      if ((incomingPass || resolvedCreatedAt) && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        try {
+          const sbPatch: Record<string, any> = {
+            id: String(company.id),
+            name: String(company.name || 'Empresa').trim(),
+            email: normEmail,
+            plan: String(company.plan || 'free'),
+            createdAt: resolvedCreatedAt
+          };
+          if (incomingPass) sbPatch.password = incomingPass;
+          if (company.lastLocale) sbPatch.lastLocale = company.lastLocale;
+          await supabase.from("companies").upsert(sbPatch, { onConflict: "id" });
+        } catch (sbErr) {
+          console.warn("[Hybrid Engine] Supabase backfill warning:", sbErr);
+        }
+      }
+
       return res.json({ success: true, count: companies.length });
     } catch (err: any) {
       console.error("[Hybrid Engine] Error in sync-company:", err);
@@ -2063,7 +2084,7 @@ async function startServer() {
           `💬 Nova mensagem do Cliente na Sala!`,
           `"${text.trim()}" (Traduzido: "${translatedText}")`,
           companyId,
-          { url: `/?room=${roomId}` }
+          { url: `/?room=${roomId}`, sourceLang: 'pt' }
         ).catch(() => {});
       }
 
@@ -2234,7 +2255,7 @@ async function startServer() {
 
   // 2. Subscrever um dispositivo de utilizador no browser (Web Push VAPID)
   app.post("/api/push/subscribe", async (req, res) => {
-    const { subscription, companyId, plan, email, role, phone, name, companyName, locale } = req.body;
+    const { subscription, companyId, plan, email, role, phone, name, companyName, locale, explicitLocaleChange } = req.body;
     if (!subscription || !subscription.endpoint) {
       return res.status(400).json({ error: "Missing subscription object or endpoint URL" });
     }
@@ -2281,7 +2302,22 @@ async function startServer() {
               ? oldSub.role
               : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : 'user')));
     const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
-    const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (preserveOld && oldSub?.locale ? oldSub.locale : "pt-PT");
+    const incomingLocale = typeof locale === 'string' ? locale.trim() : '';
+    const incomingIsPt = incomingLocale.toLowerCase().startsWith('pt');
+    const existingSubLocale = preserveOld && typeof oldSub?.locale === 'string' ? oldSub.locale.trim() : '';
+    let preservedNonPtLocale = (existingSubLocale && !existingSubLocale.toLowerCase().startsWith('pt')) ? existingSubLocale : '';
+    if (!explicitLocaleChange && (!incomingLocale || incomingIsPt) && !preservedNonPtLocale && !isFinalMaster && finalCompanyId && finalCompanyId !== 'guest' && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const { data: compLoc } = await supabase.from("companies").select("lastLocale").eq("id", finalCompanyId).maybeSingle();
+        const dbLoc = typeof compLoc?.lastLocale === 'string' ? compLoc.lastLocale.trim() : '';
+        if (dbLoc && !dbLoc.toLowerCase().startsWith('pt')) {
+          preservedNonPtLocale = dbLoc;
+        }
+      } catch {}
+    }
+    const finalLocale = (!explicitLocaleChange && (!incomingLocale || incomingIsPt) && preservedNonPtLocale)
+      ? preservedNonPtLocale
+      : (incomingLocale || (preserveOld && oldSub?.locale ? oldSub.locale : "pt-PT"));
     const createdAt = oldSub?.createdAt || new Date().toISOString();
     const updatedAt = new Date().toISOString();
 
@@ -2374,7 +2410,7 @@ async function startServer() {
 
   // 2.1 Subscrever um dispositivo utilizando Firebase Cloud Messaging (FCM)
   app.post("/api/push/fcm-subscribe", async (req, res) => {
-    const { token, companyId, plan, email, role, phone, name, companyName, locale } = req.body;
+    const { token, companyId, plan, email, role, phone, name, companyName, locale, explicitLocaleChange } = req.body;
     if (!token) {
       return res.status(400).json({ error: "Missing FCM token" });
     }
@@ -2425,7 +2461,22 @@ async function startServer() {
               ? oldSub.role
               : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : 'user')));
     const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
-    const finalLocale = (typeof locale === 'string' && locale.trim()) ? locale.trim() : (preserveOld && oldSub?.locale ? oldSub.locale : "pt-PT");
+    const incomingLocale = typeof locale === 'string' ? locale.trim() : '';
+    const incomingIsPt = incomingLocale.toLowerCase().startsWith('pt');
+    const existingSubLocale = preserveOld && typeof oldSub?.locale === 'string' ? oldSub.locale.trim() : '';
+    let preservedNonPtLocale = (existingSubLocale && !existingSubLocale.toLowerCase().startsWith('pt')) ? existingSubLocale : '';
+    if (!explicitLocaleChange && (!incomingLocale || incomingIsPt) && !preservedNonPtLocale && !isFinalMaster && finalCompanyId && finalCompanyId !== 'guest' && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const { data: compLoc } = await supabase.from("companies").select("lastLocale").eq("id", finalCompanyId).maybeSingle();
+        const dbLoc = typeof compLoc?.lastLocale === 'string' ? compLoc.lastLocale.trim() : '';
+        if (dbLoc && !dbLoc.toLowerCase().startsWith('pt')) {
+          preservedNonPtLocale = dbLoc;
+        }
+      } catch {}
+    }
+    const finalLocale = (!explicitLocaleChange && (!incomingLocale || incomingIsPt) && preservedNonPtLocale)
+      ? preservedNonPtLocale
+      : (incomingLocale || (preserveOld && oldSub?.locale ? oldSub.locale : "pt-PT"));
     const createdAt = oldSub?.createdAt || new Date().toISOString();
     const updatedAt = new Date().toISOString();
 
@@ -2497,12 +2548,14 @@ async function startServer() {
 
   // 2.2 Atualizar imediatamente o idioma (locale) nas subscrições push do dispositivo/utilizador
   app.post("/api/push/update-locale", async (req, res) => {
-    const { locale, endpoint, token, companyId, email, phone } = req.body || {};
+    const { locale, endpoint, token, companyId, email, phone, explicitLocaleChange } = req.body || {};
     if (!locale || typeof locale !== 'string' || !locale.trim()) {
       return res.status(400).json({ error: "Missing locale" });
     }
 
     const cleanLocale = locale.trim();
+    const isExplicit = Boolean(explicitLocaleChange);
+    const cleanIsPt = cleanLocale.toLowerCase().startsWith('pt');
     const nowIso = new Date().toISOString();
     const cleanCompanyId = String(companyId || '').trim();
     const cleanCompanyLower = cleanCompanyId.toLowerCase();
@@ -2547,6 +2600,14 @@ async function startServer() {
       return false;
     };
 
+    const resolveUpdatedSubLocale = (existingLocale?: string) => {
+      const ex = typeof existingLocale === 'string' ? existingLocale.trim() : '';
+      if (!isExplicit && cleanIsPt && ex && !ex.toLowerCase().startsWith('pt')) {
+        return ex;
+      }
+      return cleanLocale;
+    };
+
     let updatedWeb = 0;
     let updatedFcm = 0;
     const toSync: any[] = [];
@@ -2555,7 +2616,8 @@ async function startServer() {
     const webList = [...currentSubs.web];
     webList.forEach((sub, idx) => {
       if (matchesSub(sub, 'web')) {
-        const updated = { ...sub, locale: cleanLocale, updatedAt: nowIso };
+        const nextLoc = resolveUpdatedSubLocale(sub.locale);
+        const updated = { ...sub, locale: nextLoc, updatedAt: nowIso };
         webList[idx] = updated;
         toSync.push(updated);
         updatedWeb++;
@@ -2572,7 +2634,8 @@ async function startServer() {
     const fcmList = [...currentSubs.fcm];
     fcmList.forEach((sub, idx) => {
       if (matchesSub(sub, 'fcm')) {
-        const updated = { ...sub, locale: cleanLocale, updatedAt: nowIso };
+        const nextLoc = resolveUpdatedSubLocale(sub.locale);
+        const updated = { ...sub, locale: nextLoc, updatedAt: nowIso };
         fcmList[idx] = updated;
         toSync.push(updated);
         updatedFcm++;
@@ -2601,7 +2664,7 @@ async function startServer() {
           role: rec.role,
           phone: rec.phone,
           name: rec.name,
-          locale: cleanLocale,
+          locale: rec.locale || cleanLocale,
           createdAt: rec.createdAt,
           updatedAt: nowIso
         },
@@ -2609,7 +2672,13 @@ async function startServer() {
       ).catch(() => {})
     );
 
-    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY && cleanCompanyLower !== 'master' && cleanCompanyLower !== 'guest') {
+    if (
+      process.env.SUPABASE_URL &&
+      process.env.SUPABASE_SERVICE_ROLE_KEY &&
+      cleanCompanyLower !== 'master' &&
+      cleanCompanyLower !== 'guest' &&
+      (isExplicit || !cleanIsPt)
+    ) {
       if (cleanCompanyId) {
         dbSyncTasks.push(
           Promise.resolve(supabase.from("companies").update({ lastLocale: cleanLocale }).eq("id", cleanCompanyId)).catch(() => {})
@@ -2911,12 +2980,20 @@ async function startServer() {
 
       const translateLangBatch = async (langs: string[]) => {
         if (langs.length === 0) return;
-        await Promise.allSettled(
-          langs.map(async (langCode) => {
-            const translated = await translatePushContent(title, body, langCode, sourceLang);
-            if (translated.translated) {
-              translationsMap[langCode] = { title: translated.title, body: translated.body };
-              translatedLangSet.add(langCode);
+        const queue = [...langs];
+        const workerCount = Math.min(2, queue.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (queue.length > 0) {
+              const langCode = queue.shift();
+              if (!langCode) break;
+              try {
+                const translated = await translatePushContent(title, body, langCode, sourceLang);
+                if (translated.translated) {
+                  translationsMap[langCode] = { title: translated.title, body: translated.body };
+                  translatedLangSet.add(langCode);
+                }
+              } catch {}
             }
           })
         );
@@ -2927,7 +3004,7 @@ async function startServer() {
       if (fallbackLangCodes.length > 0) {
         await Promise.race([
           translateLangBatch(fallbackLangCodes),
-          new Promise<void>((resolve) => setTimeout(resolve, 4500))
+          new Promise<void>((resolve) => setTimeout(resolve, 8500))
         ]);
       }
     }
@@ -2979,7 +3056,7 @@ async function startServer() {
     };
     const omitRedundantPt = sourceLang !== 'auto' && sourceCode === 'pt';
     const serializedWebTranslations = serializeTranslationsFor(omitRedundantPt, 2600);
-    const serializedFcmTranslations = serializeTranslationsFor(omitRedundantPt, 1600);
+    const serializedFcmTranslations = serializeTranslationsFor(omitRedundantPt, 2200);
 
     console.log(`[PWA Push Dispatch] Alvo '${targetAudience}': ${filteredWeb.length} WebPush e ${filteredFcm.length} FCM destinatários | Idiomas traduzidos: ${Array.from(translatedLangSet).join(', ')}.`);
 
@@ -2992,7 +3069,8 @@ async function startServer() {
         sub?.companyId && String(sub.companyId).toLowerCase() !== 'guest' && String(sub.companyId).toLowerCase() !== 'master'
           ? String(sub.companyId).trim()
           : '';
-      const cacheKey = `${requestedLang}:${loc.translated ? '1' : '0'}:${subComp}`;
+      const subEmail = sub?.email ? String(sub.email).trim() : '';
+      const cacheKey = `${requestedLang}:${loc.translated ? '1' : '0'}:${subComp}:${subEmail}`;
       let cachedPayload = webPayloadCache.get(cacheKey);
       if (!cachedPayload) {
         const transPayloadStr = serializedWebTranslations;
@@ -3009,6 +3087,7 @@ async function startServer() {
               targetAudience,
               url: normalizedExtraData?.url || '/',
               ...(subComp && !normalizedExtraData?.companyId ? { companyId: subComp } : {}),
+              ...(subEmail && !normalizedExtraData?.email ? { email: subEmail } : {}),
               ...normalizedExtraData,
               sourceLang,
               targetLocale: loc.langCode,
@@ -3245,7 +3324,12 @@ async function startServer() {
     console.log(`[PWA Master Notify] Event: ${type || 'general'} | "${title}"`);
     res.json({ success: true, status: "enqueued" });
 
-    sendPushBroadcast(title, body, 'master', { type, url: '/?view=master', ...(details || {}) }).catch(err => {
+    sendPushBroadcast(title, body, 'master', {
+      type,
+      url: '/?view=master',
+      ...(details || {}),
+      sourceLang: details?.sourceLang || 'pt'
+    }).catch(err => {
       console.error("[PWA Master Notify Error]", err);
     });
   });
@@ -3755,7 +3839,7 @@ async function startServer() {
         "🔥 Oportunidade de Venda: Usuário no Checkout! 💳",
         `O utilizador "${userEmail || companyId}" gerou sessão de checkout para o ${planNameDisplay}. Esteja atento ao suporte para fechar a venda!`,
         'master',
-        { type: 'checkout_intent', url: '/?view=master', email: userEmail, companyId, planType }
+        { type: 'checkout_intent', url: '/?view=master', email: userEmail, companyId, planType, sourceLang: 'pt' }
       ).catch(e => console.warn("Error notifying master of checkout session:", e));
 
       res.setHeader('Content-Type', 'application/json');

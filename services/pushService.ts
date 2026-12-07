@@ -9,6 +9,7 @@ export interface PushSubscriptionMetadata {
   name?: string;
   companyName?: string;
   locale?: string;
+  explicitLocaleChange?: boolean;
 }
 
 export function resolveDeviceLocale(explicitLocale?: string): string {
@@ -178,8 +179,8 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
     }
 
     const activeDeviceLocale = resolveDeviceLocale(metadata.locale);
-    const isMasterMeta = metadata.role === 'master' || metadata.companyId === 'master';
-    void persistSwDeviceLocale(activeDeviceLocale, { preserveNonPtIfPt: isMasterMeta });
+    const shouldPreserveNonPt = !metadata.explicitLocaleChange;
+    void persistSwDeviceLocale(activeDeviceLocale, { preserveNonPtIfPt: shouldPreserveNonPt });
 
     // 1. Web Push (VAPID) registration — always verified against server VAPID publicKey
     if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
@@ -246,7 +247,8 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
               role: metadata.role || (metadata.companyId === 'master' ? 'master' : 'user'),
               phone: metadata.phone || '',
               name: metadata.name || metadata.companyName || '',
-              locale: resolveDeviceLocale(metadata.locale)
+              locale: resolveDeviceLocale(metadata.locale),
+              explicitLocaleChange: Boolean(metadata.explicitLocaleChange)
             };
 
             const res = await fetch('/api/push/subscribe', {
@@ -287,7 +289,8 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
             role: metadata.role || (metadata.companyId === 'master' ? 'master' : 'user'),
             phone: metadata.phone || '',
             name: metadata.name || metadata.companyName || '',
-            locale: resolveDeviceLocale(metadata.locale)
+            locale: resolveDeviceLocale(metadata.locale),
+            explicitLocaleChange: Boolean(metadata.explicitLocaleChange)
           };
 
           const res = await fetch('/api/push/fcm-subscribe', {
@@ -347,12 +350,13 @@ export async function requestPushPermissionAndRegister(metadata: PushSubscriptio
  */
 export async function persistSwDeviceLocale(
   locale: string,
-  options: { preserveNonPtIfPt?: boolean } = {}
+  options: { preserveNonPtIfPt?: boolean; force?: boolean } = {}
 ): Promise<void> {
   if (typeof window === 'undefined' || !locale || !locale.trim()) return;
   const cleanLocale = locale.trim();
+  const preserveNonPtIfPt = Boolean(options.preserveNonPtIfPt && !options.force);
 
-  if (options.preserveNonPtIfPt && cleanLocale.toLowerCase().startsWith('pt')) {
+  if (preserveNonPtIfPt && cleanLocale.toLowerCase().startsWith('pt')) {
     try {
       if ('indexedDB' in window) {
         const existingLoc = await new Promise<string>((resolve) => {
@@ -388,6 +392,16 @@ export async function persistSwDeviceLocale(
         });
         if (existingLoc && !existingLoc.toLowerCase().startsWith('pt')) {
           return;
+        }
+      }
+      if ('caches' in window) {
+        const cache = await caches.open('atrios-locale-v1');
+        const match = await cache.match('/_atrios_locale');
+        if (match) {
+          const cachedTxt = (await match.text()).trim();
+          if (cachedTxt && !cachedTxt.toLowerCase().startsWith('pt')) {
+            return;
+          }
         }
       }
     } catch {}
@@ -443,11 +457,12 @@ export async function persistSwDeviceLocale(
   // 3. Notificar imediatamente Service Workers ativos/instalando/em espera
   try {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.controller?.postMessage({ type: 'SET_LOCALE', locale: cleanLocale });
+      const msg = { type: 'SET_LOCALE', locale: cleanLocale, preserveNonPtIfPt };
+      navigator.serviceWorker.controller?.postMessage(msg);
       const reg = (await navigator.serviceWorker.getRegistration('/')) || (await navigator.serviceWorker.getRegistration());
-      reg?.active?.postMessage({ type: 'SET_LOCALE', locale: cleanLocale });
-      reg?.waiting?.postMessage({ type: 'SET_LOCALE', locale: cleanLocale });
-      reg?.installing?.postMessage({ type: 'SET_LOCALE', locale: cleanLocale });
+      reg?.active?.postMessage(msg);
+      reg?.waiting?.postMessage(msg);
+      reg?.installing?.postMessage(msg);
     }
   } catch {}
 }
@@ -457,13 +472,12 @@ export async function persistSwDeviceLocale(
  */
 export async function syncPushLocale(
   locale: string,
-  metadata: Partial<PushSubscriptionMetadata> & { fcmToken?: string | null } = {}
+  metadata: Partial<PushSubscriptionMetadata> & { fcmToken?: string | null; force?: boolean } = {}
 ): Promise<void> {
   if (typeof window === 'undefined' || !locale) return;
 
-  // Persistir imediatamente no SW mesmo antes da sincronização de rede ou permissão de push
-  const isMasterMeta = metadata.role === 'master' || metadata.companyId === 'master';
-  void persistSwDeviceLocale(locale, { preserveNonPtIfPt: isMasterMeta });
+  const isExplicit = Boolean(metadata.explicitLocaleChange || metadata.force);
+  void persistSwDeviceLocale(locale, { preserveNonPtIfPt: !isExplicit, force: isExplicit });
 
   try {
     let endpoint = '';
@@ -508,7 +522,8 @@ export async function syncPushLocale(
         token: token || undefined,
         companyId: companyId || undefined,
         email: email || undefined,
-        phone: phone || undefined
+        phone: phone || undefined,
+        explicitLocaleChange: isExplicit
       })
     }).catch(() => {});
   } catch {
@@ -529,9 +544,15 @@ export function triggerInAppPush(title: string, body: string, data?: any) {
 export function playNotificationChime() {
   if (typeof window === 'undefined') return;
   try {
+    if (localStorage.getItem('atrios_push_sound_enabled') === 'false') {
+      return;
+    }
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
     const now = ctx.currentTime;
 
     // Nota 1 (E5 - 659.25Hz)
@@ -681,42 +702,57 @@ export async function translateSystemNotificationPair(
   const translateField = async (txt: string, cKey: string): Promise<string> => {
     if (!txt || !txt.trim()) return txt;
     if (cache[cKey]) return cache[cKey];
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5500);
-      const resp = await fetch('/api/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: txt,
-          sourceLang: sourceLang || 'pt',
-          targetLang: shortLang,
-          context: 'notification'
-        }),
-        signal: controller.signal
-      }).finally(() => clearTimeout(timer));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const resp = await fetch('/api/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: txt,
+            sourceLang: sourceLang || 'pt',
+            targetLang: shortLang,
+            context: 'notification'
+          }),
+          signal: controller.signal
+        }).finally(() => clearTimeout(timer));
 
-      if (!resp.ok) return txt;
-      const json = await resp.json();
-      const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
-      const sameAsSource =
-        !shortLang.startsWith('pt') &&
-        /[a-zA-Z]{2,}/.test(txt) &&
-        translated.toLowerCase() === txt.trim().toLowerCase();
-      if (translated && json?.engine !== 'fallback' && !sameAsSource) {
-        cache[cKey] = translated;
-        writeSysNotifCache(cache);
+        if (!resp.ok) {
+          if (attempt === 0) continue;
+          return txt;
+        }
+        const json = await resp.json();
+        const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
+        const sameAsSource =
+          !shortLang.startsWith('pt') &&
+          /[a-zA-Z]{2,}/.test(txt) &&
+          translated.toLowerCase() === txt.trim().toLowerCase();
+        if (translated && json?.engine !== 'fallback' && !sameAsSource) {
+          cache[cKey] = translated;
+          writeSysNotifCache(cache);
+          return translated;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 200));
+          continue;
+        }
+        return translated || txt;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 200));
+          continue;
+        }
+        return txt;
       }
-      return translated || txt;
-    } catch {
-      return txt;
     }
+    return txt;
   };
 
   try {
     const [finalTitle, finalBody] = await Promise.race([
       Promise.all([translateField(title, titleKey), translateField(body, bodyKey)]),
-      new Promise<[string, string]>((resolve) => setTimeout(() => resolve([title, body]), 6000))
+      new Promise<[string, string]>((resolve) => setTimeout(() => resolve([title, body]), 9000))
     ]);
     return { title: finalTitle, body: finalBody };
   } catch {
@@ -729,10 +765,10 @@ function dispatchLocalizedPushOutput(finalTitle: string, finalBody: string, data
     (data?.tag && String(data.tag).trim()) ||
     getDeterministicPushTag(finalTitle, finalBody);
 
-  // 0. Reproduzir toque sonoro de notificação
+  // 0. Reproduzir toque sonoro de notificação uma única vez (respeitando silêncio configurado)
   playNotificationChime();
 
-  // 1. Disparar o balão informativo in-app (já localizado para evitar retradução)
+  // 1. Disparar o balão informativo in-app (já localizado para evitar retradução e sem som duplicado)
   try {
     window.dispatchEvent(
       new CustomEvent('in_app_push_toast', {
@@ -742,6 +778,8 @@ function dispatchLocalizedPushOutput(finalTitle: string, finalBody: string, data
           body: finalBody,
           data: { ...(data || {}), alreadyLocalized: true },
           alreadyLocalized: true,
+          alreadyPlayedSound: true,
+          targetLocale: data?.targetLocale || undefined,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       })

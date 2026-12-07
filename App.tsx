@@ -109,7 +109,7 @@ import { generateCompanyQrCode, extractUrlRoutingParams } from './services/qrcod
 import { CertificateModal } from './components/CertificateModal';
 import { getCertificateStrings } from './components/certificateTranslations';
 import { getDevicePushStrings } from './components/devicePushTranslations';
-import { supabase, safeFetch } from './services/supabase';
+import { supabase, safeFetch, syncToCloud } from './services/supabase';
 import { FREE_PDF_LIMIT, FREE_BUDGET_LIMIT } from './constants';
 import { Locale, translations } from './translations';
 import { workTrackerTranslations } from './components/workTrackerTranslations';
@@ -339,11 +339,15 @@ const App: React.FC = () => {
     masterLocaleRef.current = masterLocale;
   }, [masterLocale]);
 
+  const pendingExplicitLocaleSyncRef = useRef<boolean>(false);
+
   const handleMasterSelectLocale = (nextLocale: Locale) => {
+    pendingExplicitLocaleSyncRef.current = true;
     masterLocaleRef.current = nextLocale;
     try {
       localStorage.setItem('atrios_master_locale', nextLocale);
     } catch {}
+    void persistSwDeviceLocale(nextLocale, { force: true });
     setMasterLocale(nextLocale);
   };
 
@@ -355,13 +359,14 @@ const App: React.FC = () => {
 
   const handleUserSelectLocale = (nextLocale: Locale) => {
     hasManualLocaleRef.current = true;
+    pendingExplicitLocaleSyncRef.current = true;
     localeRef.current = nextLocale;
     try {
       localStorage.setItem('atrios_locale', nextLocale);
       localStorage.setItem('atrios_locale_manual', 'true');
       window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: nextLocale } }));
     } catch {}
-    void persistSwDeviceLocale(nextLocale);
+    void persistSwDeviceLocale(nextLocale, { force: true });
     setLocale(nextLocale);
   };
 
@@ -620,7 +625,8 @@ const App: React.FC = () => {
           name,
           phone,
           companyName: currentUser?.companyName || currentUser?.name || '',
-          locale
+          locale,
+          explicitLocaleChange: hasManualLocaleRef.current || !locale.toLowerCase().startsWith('pt')
         });
 
         if (res.fcmToken) {
@@ -675,10 +681,9 @@ const App: React.FC = () => {
     // Registo imediato do Service Worker para receção de push em todas as telas (incluindo Landing Page)
     let removeSwListeners: (() => void) | undefined;
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      const postLocaleToSwSafe = (sw: ServiceWorker | null | undefined, loc: string, isMasterView: boolean) => {
+      const postLocaleToSwSafe = (sw: ServiceWorker | null | undefined, loc: string) => {
         if (!sw || !loc) return;
-        if (isMasterView && loc.toLowerCase().startsWith('pt')) return;
-        try { sw.postMessage({ type: 'SET_LOCALE', locale: loc }); } catch {}
+        try { sw.postMessage({ type: 'SET_LOCALE', locale: loc, preserveNonPtIfPt: true }); } catch {}
       };
 
       const pushLocaleToActiveSw = () => {
@@ -687,7 +692,7 @@ const App: React.FC = () => {
         const activeLoc = isMasterView
           ? masterLocaleRef.current
           : resolveDeviceLocale(localeRef.current);
-        void persistSwDeviceLocale(activeLoc, { preserveNonPtIfPt: isMasterView });
+        void persistSwDeviceLocale(activeLoc, { preserveNonPtIfPt: true });
         const u = currentUserRef.current;
         let cachedFcm = '';
         try { cachedFcm = localStorage.getItem('atrios_fcm_token') || ''; } catch {}
@@ -696,7 +701,8 @@ const App: React.FC = () => {
           companyId: isMasterView ? 'master' : u?.id,
           role: isMasterView ? 'master' : u?.role,
           email: isMasterView ? (u?.email || getActiveMasterEmail()) : u?.email,
-          phone: isMasterView ? '' : (u?.phone || u?.contactPhone)
+          phone: isMasterView ? '' : (u?.phone || u?.contactPhone),
+          explicitLocaleChange: false
         });
       };
 
@@ -730,25 +736,25 @@ const App: React.FC = () => {
           const activeLoc = isMasterView
             ? masterLocaleRef.current
             : resolveDeviceLocale(localeRef.current);
-          void persistSwDeviceLocale(activeLoc, { preserveNonPtIfPt: isMasterView });
+          void persistSwDeviceLocale(activeLoc, { preserveNonPtIfPt: true });
           if (reg.waiting) {
-            postLocaleToSwSafe(reg.waiting, activeLoc, isMasterView);
+            postLocaleToSwSafe(reg.waiting, activeLoc);
             try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch {}
           }
           if (reg.active) {
-            postLocaleToSwSafe(reg.active, activeLoc, isMasterView);
+            postLocaleToSwSafe(reg.active, activeLoc);
           }
           reg.addEventListener('updatefound', () => {
             const installing = reg.installing;
             if (!installing) return;
             const curMaster = viewRef.current === 'master';
             const curLoc = curMaster ? masterLocaleRef.current : resolveDeviceLocale(localeRef.current);
-            postLocaleToSwSafe(installing, curLoc, curMaster);
+            postLocaleToSwSafe(installing, curLoc);
             installing.addEventListener('statechange', () => {
               const stMaster = viewRef.current === 'master';
               const stLoc = stMaster ? masterLocaleRef.current : resolveDeviceLocale(localeRef.current);
               if (installing.state === 'installed') {
-                postLocaleToSwSafe(installing, stLoc, stMaster);
+                postLocaleToSwSafe(installing, stLoc);
                 try { installing.postMessage({ type: 'SKIP_WAITING' }); } catch {}
               } else if (installing.state === 'activated') {
                 pushLocaleToActiveSw();
@@ -966,11 +972,14 @@ const App: React.FC = () => {
           
           const { title, body, targetAudience, data } = payload.payload;
 
-          const resolveRealtimeTexts = async (rawTitle: string, rawBody: string) => {
+          const resolveRealtimeTexts = async (
+            rawTitle: string,
+            rawBody: string
+          ): Promise<{ displayTitle: string; displayBody: string; localized: boolean; activeLoc: string }> => {
             const activeLoc = viewRef.current === 'master' ? (masterLocaleRef.current || 'pt-PT') : (localeRef.current || 'pt-PT');
             const lowerLoc = activeLoc.toLowerCase();
             if (data?.skipTranslation || lowerLoc.startsWith('pt')) {
-              return { displayTitle: rawTitle, displayBody: rawBody };
+              return { displayTitle: rawTitle, displayBody: rawBody, localized: true, activeLoc };
             }
 
             const shortLang = lowerLoc.split('-')[0];
@@ -986,48 +995,80 @@ const App: React.FC = () => {
             ) {
               return {
                 displayTitle: preTranslated.title || rawTitle,
-                displayBody: preTranslated.body || rawBody
+                displayBody: preTranslated.body || rawBody,
+                localized: true,
+                activeLoc
               };
             }
 
             const srcLang = data?.sourceLang || 'pt';
             if (srcLang !== 'auto' && String(srcLang).toLowerCase().startsWith(shortLang)) {
-              return { displayTitle: rawTitle, displayBody: rawBody };
+              return { displayTitle: rawTitle, displayBody: rawBody, localized: true, activeLoc };
             }
 
             try {
-              const translateField = async (txt: string) => {
-                if (!txt || !txt.trim()) return txt;
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), 5000);
-                try {
-                  const resp = await fetch('/api/translate', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      text: txt,
-                      sourceLang: srcLang,
-                      targetLang: shortLang,
-                      context: 'notification'
-                    }),
-                    signal: controller.signal
-                  });
-                  if (!resp.ok) return txt;
-                  const json = await resp.json();
-                  if (json?.engine === 'fallback') return txt;
-                  return json?.translatedText?.trim() || txt;
-                } finally {
-                  clearTimeout(timer);
+              const translateField = async (txt: string): Promise<{ text: string; ok: boolean }> => {
+                if (!txt || !txt.trim()) return { text: txt, ok: true };
+                for (let attempt = 0; attempt < 2; attempt++) {
+                  const controller = new AbortController();
+                  const timer = setTimeout(() => controller.abort(), 5000);
+                  try {
+                    const resp = await fetch('/api/translate', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        text: txt,
+                        sourceLang: srcLang,
+                        targetLang: shortLang,
+                        context: 'notification'
+                      }),
+                      signal: controller.signal
+                    });
+                    if (!resp.ok) {
+                      if (attempt === 0) continue;
+                      return { text: txt, ok: false };
+                    }
+                    const json = await resp.json();
+                    const translated = json?.translatedText?.trim() || '';
+                    const sameAsSource =
+                      !shortLang.startsWith('pt') &&
+                      /[a-zA-Z]{2,}/.test(txt) &&
+                      translated.toLowerCase() === txt.trim().toLowerCase();
+                    if (translated && json?.engine !== 'fallback' && !sameAsSource) {
+                      return { text: translated, ok: true };
+                    }
+                    if (attempt === 0) {
+                      await new Promise((r) => setTimeout(r, 200));
+                      continue;
+                    }
+                    return { text: translated || txt, ok: false };
+                  } catch {
+                    if (attempt === 0) {
+                      await new Promise((r) => setTimeout(r, 200));
+                      continue;
+                    }
+                    return { text: txt, ok: false };
+                  } finally {
+                    clearTimeout(timer);
+                  }
                 }
+                return { text: txt, ok: false };
               };
 
               const [trTitle, trBody] = await Promise.race([
                 Promise.all([translateField(rawTitle), translateField(rawBody)]),
-                new Promise<[string, string]>((resolve) => setTimeout(() => resolve([rawTitle, rawBody]), 5500))
+                new Promise<[{ text: string; ok: boolean }, { text: string; ok: boolean }]>((resolve) =>
+                  setTimeout(() => resolve([{ text: rawTitle, ok: false }, { text: rawBody, ok: false }]), 9000)
+                )
               ]);
-              return { displayTitle: trTitle, displayBody: trBody };
+              return {
+                displayTitle: trTitle.text,
+                displayBody: trBody.text,
+                localized: Boolean(trTitle.ok && trBody.ok),
+                activeLoc
+              };
             } catch {
-              return { displayTitle: rawTitle, displayBody: rawBody };
+              return { displayTitle: rawTitle, displayBody: rawBody, localized: false, activeLoc };
             }
           };
 
@@ -1035,11 +1076,12 @@ const App: React.FC = () => {
           if (data?.type === 'FORCE_UPDATE' || payload.payload?.type === 'FORCE_UPDATE') {
             console.log('[AppUpdate] Comando de atualização remota forçada recebido via Realtime WebSocket!');
             const newVer = data?.version || '';
-            const locSys = getSystemStrings(localeRef.current);
+            const activeLoc = viewRef.current === 'master' ? masterLocaleRef.current : localeRef.current;
+            const locSys = getSystemStrings(activeLoc);
             triggerPushNotificationSubmit(
               locSys.otaUpdateAppliedTitle,
               locSys.otaUpdateAppliedBody(newVer),
-              { alreadyLocalized: true }
+              { alreadyLocalized: true, targetLocale: activeLoc }
             );
             purgeAllCachesAndRefreshServiceWorker().then(() => {
               if (data?.updatedAt) {
@@ -1156,12 +1198,13 @@ const App: React.FC = () => {
             
           if (isMatch) {
             void (async () => {
-              const { displayTitle, displayBody } = await resolveRealtimeTexts(title, body);
+              const { displayTitle, displayBody, localized, activeLoc } = await resolveRealtimeTexts(title, body);
               console.log('[Push Match] Exibindo notificação:', displayTitle, displayBody);
               triggerPushNotificationSubmit(displayTitle, displayBody, {
                 ...(payload.payload?.data || {}),
-                targetLocale: viewRef.current === 'master' ? (masterLocaleRef.current || 'pt-PT') : (localeRef.current || 'pt-PT'),
-                alreadyLocalized: true
+                targetLocale: activeLoc,
+                alreadyLocalized: localized,
+                ...(isMasterView ? { inAppOnly: targetLower !== 'master' } : {})
               });
             })();
           }
@@ -1248,7 +1291,7 @@ const App: React.FC = () => {
             } catch {}
             return locale || 'pt-PT';
           })();
-      void persistSwDeviceLocale(effectiveLocale, { preserveNonPtIfPt: isMaster });
+      void persistSwDeviceLocale(effectiveLocale, { preserveNonPtIfPt: true });
 
       if (fcmToken) {
         fetch('/api/push/fcm-subscribe', {
@@ -1262,7 +1305,8 @@ const App: React.FC = () => {
             role: uRole,
             name: uName,
             phone: uPhone,
-            locale: effectiveLocale
+            locale: effectiveLocale,
+            explicitLocaleChange: false
           })
         })
           .then(res => res.json())
@@ -1283,7 +1327,8 @@ const App: React.FC = () => {
             name: uName,
             phone: uPhone,
             companyName: currentUser?.companyName || currentUser?.name || '',
-            locale: effectiveLocale
+            locale: effectiveLocale,
+            explicitLocaleChange: false
           })
             .then(async res => {
               if (res.fcmToken && !fcmToken) {
@@ -2263,13 +2308,17 @@ const App: React.FC = () => {
   }, [currentUser?.id]);
 
   useEffect(() => {
+    const isExplicitChange = pendingExplicitLocaleSyncRef.current;
+    pendingExplicitLocaleSyncRef.current = false;
+
     if (view === 'master') {
       void syncPushLocale(masterLocale, {
         fcmToken,
         companyId: 'master',
         role: 'master',
         email: currentUser?.email || getActiveMasterEmail(),
-        phone: ''
+        phone: '',
+        explicitLocaleChange: isExplicitChange
       });
       return;
     }
@@ -2292,7 +2341,7 @@ const App: React.FC = () => {
         localStorage.setItem('atrios_locale', accountLocale);
         window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale: accountLocale } }));
       } catch {}
-      void persistSwDeviceLocale(accountLocale);
+      void persistSwDeviceLocale(accountLocale, { force: true });
       setLocale(accountLocale);
       return;
     }
@@ -2302,7 +2351,7 @@ const App: React.FC = () => {
       window.dispatchEvent(new CustomEvent('atrios_locale_changed', { detail: { locale } }));
     } catch {}
 
-    if (currentUser && currentUser.lastLocale !== locale) {
+    if (currentUser && !isHydrating && currentUser.lastLocale !== locale && (isExplicitChange || !locale.toLowerCase().startsWith('pt') || !currentUser.lastLocale)) {
       const updated = { ...currentUser, lastLocale: locale };
       saveCompany(updated);
       setCurrentUser(updated);
@@ -2314,7 +2363,8 @@ const App: React.FC = () => {
       companyId: currentUser?.id,
       role: currentUser?.role,
       email: currentUser?.email,
-      phone: currentUser?.phone || currentUser?.contactPhone
+      phone: currentUser?.phone || currentUser?.contactPhone,
+      explicitLocaleChange: isExplicitChange
     });
   }, [locale, masterLocale, currentUser?.id, view, fcmToken]);
 
@@ -2992,6 +3042,11 @@ const App: React.FC = () => {
     e.preventDefault();
     const cleanEmail = email.toLowerCase().trim();
     const cleanCompanyName = companyName.trim();
+    const cleanPassword = typeof password === 'string' ? password : '';
+    if (!cleanEmail || !cleanCompanyName || !cleanPassword.trim()) {
+      alert(t.enterData);
+      return;
+    }
     
     // 1. Checar primeiro no armazenamento local se já existe conta com este e-mail
     const localCompanies = getStoredCompanies();
@@ -3071,7 +3126,12 @@ const App: React.FC = () => {
       }
     } catch (e) {}
 
-    await saveCompany(newCompany);
+    const saveResult = await saveCompany(newCompany);
+    if (!saveResult?.success) {
+      try {
+        await syncToCloud('companies', newCompany);
+      } catch {}
+    }
 
     // Salva a sessão imediatamente
     saveSession(newCompany.id, 'app', activeTab, currencyCode);
@@ -3080,7 +3140,7 @@ const App: React.FC = () => {
     triggerPushNotificationSubmit(
       sys.signupSuccessTitle,
       sys.signupSuccessBody(cleanCompanyName),
-      { alreadyLocalized: true }
+      { alreadyLocalized: true, targetLocale: locale }
     );
 
     // Notificar o Master por Push
@@ -3089,7 +3149,7 @@ const App: React.FC = () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         type: 'signup',
-        details: { name: companyName, email: email }
+        details: { name: cleanCompanyName, email: cleanEmail, sourceLang: 'pt' }
       })
     }).catch(err => console.error('Error notifying master of signup:', err));
     
@@ -3222,7 +3282,8 @@ const App: React.FC = () => {
             clientPhone: budget.contactPhone,
             title: isNew ? 'Novo Orçamento Recebido! 📑' : 'Orçamento Atualizado! 📑',
             body: `A empresa ${currentUser.name || 'Átrios'} enviou um orçamento no valor de €${Number(budget.totalAmount || 0).toFixed(2)}.`,
-            url: '/'
+            url: '/',
+            sourceLang: 'pt'
           })
         }).catch(() => {});
       }
@@ -3599,7 +3660,7 @@ const App: React.FC = () => {
   if (view === 'master' && getAuthToken() && getAuthRole() === 'master') {
     return (
       <>
-        <InAppPushBalloonContainer />
+        <InAppPushBalloonContainer locale={masterLocale} />
         <MasterPanel
           onLogout={() => {
             clearAuthSession();
@@ -3621,7 +3682,7 @@ const App: React.FC = () => {
 
   return (
     <>
-      <InAppPushBalloonContainer />
+      <InAppPushBalloonContainer locale={locale} />
 
       {/* Notificação Push Prompt Global (Visível na Landing Page, Login, App, etc.) */}
       {showNotificationPrompt && (notificationPermission === 'default' || notificationPermission === 'denied' || (devicePushStatus !== null && !devicePushStatus.hasWebSubscription)) && (
@@ -4368,7 +4429,7 @@ const App: React.FC = () => {
             {isHydrating && (
               <div className="absolute inset-0 bg-white/60 backdrop-blur-sm z-50 flex flex-col items-center justify-center animate-in fade-in duration-300">
                 <div className="w-12 h-12 border-4 border-slate-900 border-t-transparent rounded-full animate-spin mb-4" />
-                <p className="font-black text-slate-900 uppercase tracking-widest text-[10px] animate-pulse">Sincronizando com a nuvem...</p>
+                <p className="font-black text-slate-900 uppercase tracking-widest text-[10px] animate-pulse">{sys.syncingWithCloud}</p>
               </div>
             )}
             <header className="h-20 lg:h-24 bg-white border-b border-slate-100 flex items-center justify-between px-4 sm:px-6 lg:px-12 shrink-0 gap-4">

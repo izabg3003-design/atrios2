@@ -125,12 +125,15 @@ export interface SyncResult {
         unlockRequested: Boolean(rawData.unlockRequested ?? rawData.unlock_requested ?? false)
       };
 
-      if (rawData.password) {
+      if (typeof rawData.password === 'string' && rawData.password.length > 0) {
         companyPayload.password = String(rawData.password);
       }
-      if (rawData.createdAt || rawData.created_at) {
-        companyPayload.createdAt = rawData.createdAt || rawData.created_at;
-      }
+      companyPayload.createdAt =
+        rawData.createdAt ||
+        rawData.created_at ||
+        rawData.firstLoginAt ||
+        rawData.first_login_at ||
+        new Date().toISOString();
 
       if (rawData.logo && typeof rawData.logo === 'string' && rawData.logo.length < 500000) {
         companyPayload.logo = rawData.logo;

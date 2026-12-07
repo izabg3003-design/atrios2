@@ -226,6 +226,7 @@ export const mapCompanyFromSupabase = (data: any): Company => {
   }
 
   const rawFirstLogin = raw.firstLoginAt || raw.first_login_at || raw.firstloginat || localComp?.firstLoginAt || rawLastSeen;
+  const rawCreatedAt = raw.createdAt || raw.created_at || raw.createdat || (localComp as any)?.createdAt || (localComp as any)?.created_at || rawFirstLogin;
 
   const mapped: Company = {
     ...localComp,
@@ -244,6 +245,7 @@ export const mapCompanyFromSupabase = (data: any): Company => {
     plan: normalizedPlan,
     subscriptionExpiresAt: subExpiry,
     subscription_expires_at: subExpiry,
+    createdAt: rawCreatedAt,
     firstLoginAt: rawFirstLogin,
     first_login_at: rawFirstLogin,
     lastSeenAt: rawLastSeen || localComp?.lastSeenAt,
@@ -285,9 +287,20 @@ export const saveCompany = async (company: Company) => {
   const maxTime = validTimes.length > 0 ? Math.max(...validTimes) : new Date().getTime();
   const bestLastSeen = new Date(maxTime).toISOString();
 
+  const resolvedCreatedAt =
+    company.createdAt ||
+    (company as any).created_at ||
+    existing?.createdAt ||
+    (existing as any)?.created_at ||
+    company.firstLoginAt ||
+    existing?.firstLoginAt ||
+    bestLastSeen ||
+    nowIso;
+
   const mergedCompany: Company = {
     ...existing,
     ...company,
+    createdAt: resolvedCreatedAt,
     lastSeenAt: bestLastSeen,
     last_seen_at: bestLastSeen
   };
@@ -310,14 +323,17 @@ export const saveCompany = async (company: Company) => {
   }
   safeSetItem(STORAGE_KEY_COMPANIES, JSON.stringify(companies));
   
-  // Sincroniza em background com o servidor Express híbrido quando houver sessão autenticada ou cadastro/alteração de senha
+  // Sincroniza com o servidor Express híbrido (aguardando quando há cadastro/alteração de senha)
   try {
     if (getAuthToken() || effectivePassword) {
-      fetch('/api/hybrid/sync-company', {
+      const hybridReq = fetch('/api/hybrid/sync-company', {
         method: 'POST',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ company: cloudCompany })
       }).catch(err => console.warn('[Hybrid] Erro ao sincronizar com servidor híbrido:', err));
+      if (effectivePassword) {
+        await Promise.race([hybridReq, new Promise(resolve => setTimeout(resolve, 3500))]);
+      }
     }
   } catch (e) {}
 
@@ -1594,7 +1610,8 @@ export const notifyJobOwnerNewCandidate = async (candidate: Partial<Candidate>, 
         body: JSON.stringify({
           companyId: job.companyId,
           title,
-          body
+          body,
+          sourceLang: 'pt'
         })
       }).catch(err => console.warn('[Push Candidate Error]', err));
     }
@@ -1611,6 +1628,7 @@ export const notifyJobOwnerNewCandidate = async (candidate: Partial<Candidate>, 
           candidateName,
           title,
           body,
+          sourceLang: 'pt',
           createdAt: new Date().toISOString()
         }
       }).catch(err => console.warn('[Realtime Candidate Error]', err));
@@ -2065,7 +2083,8 @@ export const saveClientServiceRequest = async (
           body: JSON.stringify({
             title: `Novo Pedido de Orçamento: ${newReq.title} 🛠️`,
             body: `${newReq.clientName} em ${newReq.location} está a solicitar orçamento para "${newReq.title}". Clique para ver!`,
-            url: '/'
+            url: '/',
+            sourceLang: 'pt'
           })
         }).catch(() => {});
       } else {

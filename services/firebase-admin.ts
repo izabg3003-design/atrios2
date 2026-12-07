@@ -109,7 +109,25 @@ export const sendFcmNotification = async (
         if (keepKey && parsedTrans[keepKey]) {
           sanitizedData.translations = JSON.stringify({ [keepKey]: parsedTrans[keepKey] });
         } else {
-          delete sanitizedData.translations;
+          const compact: Record<string, any> = {};
+          const trimOrder = ['hi', 'bn', 'fr', 'en', 'es', 'it', 'ru'];
+          for (const k of trimOrder) {
+            if (parsedTrans[k]) {
+              compact[k] = parsedTrans[k];
+            }
+          }
+          sanitizedData.translations = JSON.stringify(compact);
+          const removable = [...trimOrder].reverse();
+          while (getTotalBytes() > 3800 && removable.length > 0) {
+            const dropKey = removable.shift()!;
+            if (compact[dropKey]) {
+              delete compact[dropKey];
+              sanitizedData.translations = Object.keys(compact).length > 0 ? JSON.stringify(compact) : '';
+            }
+          }
+          if (!sanitizedData.translations) {
+            delete sanitizedData.translations;
+          }
         }
       } catch {
         delete sanitizedData.translations;

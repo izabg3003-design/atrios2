@@ -1,6 +1,6 @@
-// Service Worker Unificado para Átrios App (v1.3.15)
+// Service Worker Unificado para Átrios App (v1.3.16)
 // Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
-const SW_VERSION = '1.3.15';
+const SW_VERSION = '1.3.16';
 
 const TAG_DEDUP_WINDOW_MS = 60000;
 const CONTENT_DEDUP_WINDOW_MS = 2500;
@@ -105,10 +105,31 @@ function writeLocaleToIDB(locale) {
   });
 }
 
-async function setSwDeviceLocale(locale) {
+async function setSwDeviceLocale(locale, options = {}) {
   if (!locale || typeof locale !== 'string') return;
   const clean = locale.trim();
   if (!clean) return;
+  const preserveNonPtIfPt = Boolean(options && options.preserveNonPtIfPt);
+  if (preserveNonPtIfPt && normalizeSwLang(clean).startsWith('pt')) {
+    const existingIdb = await readLocaleFromIDB();
+    if (existingIdb && !normalizeSwLang(existingIdb).startsWith('pt')) {
+      swCachedLocale = existingIdb;
+      return;
+    }
+    if (typeof caches !== 'undefined') {
+      try {
+        const cache = await caches.open(SW_LOCALE_CACHE);
+        const match = await cache.match('/_atrios_locale');
+        if (match) {
+          const cachedTxt = (await match.text()).trim();
+          if (cachedTxt && !normalizeSwLang(cachedTxt).startsWith('pt')) {
+            swCachedLocale = cachedTxt;
+            return;
+          }
+        }
+      } catch {}
+    }
+  }
   swCachedLocale = clean;
   const tasks = [writeLocaleToIDB(clean)];
   if (typeof caches !== 'undefined') {
@@ -218,7 +239,7 @@ async function fetchTargetLocaleFromServer(data) {
     if (effectivePhone) params.set('phone', effectivePhone);
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 900) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
     try {
       const origin = (self.location && self.location.origin) ? self.location.origin : '';
       const resp = await fetch(`${origin}/api/push/target-locale?${params.toString()}`, {
@@ -294,40 +315,58 @@ async function translateFieldInSw(text, sourceLang, targetLang) {
     return swTranslationCache.get(cacheKey);
   }
 
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
-  try {
-    const origin = (self.location && self.location.origin) ? self.location.origin : '';
-    const resp = await fetch(`${origin}/api/translate`, {
-      method: 'POST',
-      cache: 'no-store',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: cleanText,
-        sourceLang: sourceLang || 'pt',
-        targetLang,
-        context: 'notification'
-      }),
-      signal: controller ? controller.signal : undefined
-    });
-    if (!resp.ok) return text;
-    const json = await resp.json();
-    const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
-    if (translated && json?.engine !== 'fallback') {
-      swTranslationCache.set(cacheKey, translated);
-      if (swTranslationCache.size > 100) {
-        const first = swTranslationCache.keys().next().value;
-        if (first) swTranslationCache.delete(first);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 6500) : null;
+    try {
+      const origin = (self.location && self.location.origin) ? self.location.origin : '';
+      const resp = await fetch(`${origin}/api/translate`, {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: cleanText,
+          sourceLang: sourceLang || 'pt',
+          targetLang,
+          context: 'notification'
+        }),
+        signal: controller ? controller.signal : undefined
+      });
+      if (!resp.ok) {
+        if (attempt === 0) continue;
+        return text;
       }
-      return translated;
+      const json = await resp.json();
+      const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
+      const sameAsSource =
+        !String(targetLang || '').toLowerCase().startsWith('pt') &&
+        /[a-zA-Z]{2,}/.test(cleanText) &&
+        translated.toLowerCase() === cleanText.toLowerCase();
+      if (translated && json?.engine !== 'fallback' && !sameAsSource) {
+        swTranslationCache.set(cacheKey, translated);
+        if (swTranslationCache.size > 100) {
+          const first = swTranslationCache.keys().next().value;
+          if (first) swTranslationCache.delete(first);
+        }
+        return translated;
+      }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      return translated || text;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      return text;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return text;
-  } catch {
-    return text;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
+  return text;
 }
 
 function isUntranslatedLatinInSw(pre, rawTitle, rawBody, shortLang) {
@@ -632,7 +671,11 @@ self.addEventListener('message', (event) => {
     self.skipWaiting();
   }
   if (event.data.type === 'SET_LOCALE' && event.data.locale) {
-    event.waitUntil(setSwDeviceLocale(event.data.locale));
+    event.waitUntil(
+      setSwDeviceLocale(event.data.locale, {
+        preserveNonPtIfPt: Boolean(event.data.preserveNonPtIfPt)
+      })
+    );
   }
   if (event.data.type === 'CLEAR_CACHES' || event.data.type === 'FORCE_UPDATE') {
     if (typeof caches !== 'undefined') {

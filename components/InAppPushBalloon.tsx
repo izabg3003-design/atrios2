@@ -9,9 +9,11 @@ export interface PushToastItem {
   body: string;
   time: string;
   alreadyLocalized?: boolean;
+  alreadyPlayedSound?: boolean;
+  targetLocale?: string;
 }
 
-const dispatchToastEvent = (title: string, body: string, time?: string) => {
+const dispatchToastEvent = (title: string, body: string, time?: string, targetLocale?: string) => {
   try {
     window.dispatchEvent(
       new CustomEvent('in_app_push_toast', {
@@ -20,6 +22,7 @@ const dispatchToastEvent = (title: string, body: string, time?: string) => {
           title,
           body,
           alreadyLocalized: true,
+          targetLocale: targetLocale || undefined,
           time: time || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       })
@@ -38,12 +41,12 @@ export const triggerInAppBalloon = (
   if (typeof window === 'undefined' || !title || !body) return;
   const activeLocale = options?.targetLocale || resolveDeviceLocale();
   if (options?.alreadyLocalized || activeLocale.toLowerCase().startsWith('pt')) {
-    dispatchToastEvent(title, body, time);
+    dispatchToastEvent(title, body, time, activeLocale);
     return;
   }
 
   void translateSystemNotificationPair(title, body, activeLocale, options?.sourceLang || 'pt').then((loc) => {
-    dispatchToastEvent(loc.title || title, loc.body || body, time);
+    dispatchToastEvent(loc.title || title, loc.body || body, time, activeLocale);
   });
 };
 
@@ -103,19 +106,29 @@ export const playPushChime = () => {
   }
 };
 
-export const InAppPushBalloonContainer: React.FC = () => {
+export const InAppPushBalloonContainer: React.FC<{ locale?: string }> = ({ locale: propLocale }) => {
   const [toasts, setToasts] = useState<PushToastItem[]>([]);
-  const [activeLocale, setActiveLocale] = useState<string>(() => resolveDeviceLocale());
+  const [activeLocale, setActiveLocale] = useState<string>(() => propLocale || resolveDeviceLocale());
+  const propLocaleRef = React.useRef<string | undefined>(propLocale);
   const recentToastsRef = React.useRef<Map<string, number>>(new Map());
   const dismissedKeysRef = React.useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    propLocaleRef.current = propLocale;
+    if (propLocale && propLocale.trim()) {
+      setActiveLocale(propLocale.trim());
+    }
+  }, [propLocale]);
+
+  useEffect(() => {
     const syncLocaleState = (ev?: Event) => {
+      if (propLocaleRef.current && propLocaleRef.current.trim()) return;
       const detailLocale = (ev as CustomEvent<{ locale?: string }>)?.detail?.locale;
       setActiveLocale(detailLocale || resolveDeviceLocale());
     };
 
     const handleStorage = (e: StorageEvent) => {
+      if (propLocaleRef.current && propLocaleRef.current.trim()) return;
       if (e.key === 'atrios_locale' && e.newValue) {
         setActiveLocale(e.newValue);
       }
@@ -147,7 +160,9 @@ export const InAppPushBalloonContainer: React.FC = () => {
       const customEv = e as CustomEvent<PushToastItem>;
       if (!customEv.detail || !customEv.detail.title) return;
 
-      setActiveLocale(resolveDeviceLocale());
+      if (!propLocaleRef.current || !propLocaleRef.current.trim()) {
+        setActiveLocale(customEv.detail.targetLocale || resolveDeviceLocale());
+      }
 
       const { title, body } = customEv.detail;
       const key = `${(title || '').trim()}:${(body || '').trim()}`;
@@ -178,7 +193,9 @@ export const InAppPushBalloonContainer: React.FC = () => {
       };
 
       setToasts(prev => [newToast, ...prev].slice(0, 3));
-      playPushChime();
+      if (!customEv.detail.alreadyPlayedSound) {
+        playPushChime();
+      }
 
       // Auto dismiss após 2 minutos (120,000ms)
       setTimeout(() => {

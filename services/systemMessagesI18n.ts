@@ -121,6 +121,7 @@ export interface SystemStrings {
   otaUpdateAppliedTitle: string;
   otaUpdateAppliedBody: (ver: string) => string;
   alertDefaultTitle: string;
+  syncingWithCloud: string;
 }
 
 const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
@@ -233,7 +234,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'A funcionalidade de inclusão e publicação direta de vagas de trabalho estará disponível em breve no Átrios Work. Fique atento às novidades!',
     otaUpdateAppliedTitle: '🚀 Atualização do Sistema Aplicada!',
     otaUpdateAppliedBody: (ver) => `O Átrios foi atualizado para a versão ${ver}. A carregar as novidades...`,
-    alertDefaultTitle: 'Alerta Átrios'
+    alertDefaultTitle: 'Alerta Átrios',
+    syncingWithCloud: 'A sincronizar com a nuvem...'
   },
   'pt-BR': {
     pushBadgeLabel: 'NOTIFICAÇÃO PUSH',
@@ -344,7 +346,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'A funcionalidade de inclusão e publicação direta de vagas de trabalho estará disponível em breve no Átrios Work. Fique atento às novidades!',
     otaUpdateAppliedTitle: '🚀 Atualização do Sistema Aplicada!',
     otaUpdateAppliedBody: (ver) => `O Átrios foi atualizado para a versão ${ver}. Carregando as novidades...`,
-    alertDefaultTitle: 'Alerta Átrios'
+    alertDefaultTitle: 'Alerta Átrios',
+    syncingWithCloud: 'Sincronizando com a nuvem...'
   },
   'en-US': {
     pushBadgeLabel: 'PUSH NOTIFICATION',
@@ -455,7 +458,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'Direct job posting and publishing will be available soon in Átrios Work. Stay tuned for updates!',
     otaUpdateAppliedTitle: '🚀 System Update Applied!',
     otaUpdateAppliedBody: (ver) => `Átrios has been updated to version ${ver}. Loading the latest improvements...`,
-    alertDefaultTitle: 'Átrios Alert'
+    alertDefaultTitle: 'Átrios Alert',
+    syncingWithCloud: 'Syncing with cloud...'
   },
   'fr-FR': {
     pushBadgeLabel: 'NOTIFICATION PUSH',
@@ -566,7 +570,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'La publication directe d’offres d’emploi sera bientôt disponible sur Átrios Work. Restez à l’écoute !',
     otaUpdateAppliedTitle: '🚀 Mise à jour système appliquée !',
     otaUpdateAppliedBody: (ver) => `Átrios a été mis à jour vers la version ${ver}. Chargement des nouveautés...`,
-    alertDefaultTitle: 'Alerte Átrios'
+    alertDefaultTitle: 'Alerte Átrios',
+    syncingWithCloud: 'Synchronisation avec le cloud...'
   },
   'es-ES': {
     pushBadgeLabel: 'NOTIFICACIÓN PUSH',
@@ -677,7 +682,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'La publicación directa de ofertas de empleo estará disponible muy pronto en Átrios Work. ¡Mantente atento!',
     otaUpdateAppliedTitle: '🚀 ¡Actualización del Sistema Aplicada!',
     otaUpdateAppliedBody: (ver) => `Átrios se ha actualizado a la versión ${ver}. Cargando las novedades...`,
-    alertDefaultTitle: 'Alerta Átrios'
+    alertDefaultTitle: 'Alerta Átrios',
+    syncingWithCloud: 'Sincronizando con la nube...'
   },
   'it-IT': {
     pushBadgeLabel: 'NOTIFICA PUSH',
@@ -788,7 +794,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'La pubblicazione diretta di offerte di lavoro sarà presto disponibile su Átrios Work. Resta sintonizzato!',
     otaUpdateAppliedTitle: '🚀 Aggiornamento di Sistema Applicato!',
     otaUpdateAppliedBody: (ver) => `Átrios è stato aggiornato alla versione ${ver}. Caricamento delle novità...`,
-    alertDefaultTitle: 'Avviso Átrios'
+    alertDefaultTitle: 'Avviso Átrios',
+    syncingWithCloud: 'Sincronizzazione con il cloud...'
   },
   'ru-RU': {
     pushBadgeLabel: 'PUSH-УВЕДОМЛЕНИЕ',
@@ -899,7 +906,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'Прямая публикация вакансий скоро появится в Átrios Work. Следите за новостями!',
     otaUpdateAppliedTitle: '🚀 Обновление системы применено!',
     otaUpdateAppliedBody: (ver) => `Átrios обновлён до версии ${ver}. Загружаем обновления...`,
-    alertDefaultTitle: 'Уведомление Átrios'
+    alertDefaultTitle: 'Уведомление Átrios',
+    syncingWithCloud: 'Синхронизация с облаком...'
   },
   'hi-IN': {
     pushBadgeLabel: 'पुश नोटिफिकेशन',
@@ -1010,7 +1018,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'सीधे नौकरी पोस्ट करने की सुविधा जल्द ही Átrios Work में उपलब्ध होगी। अपडेट के लिए बने रहें!',
     otaUpdateAppliedTitle: '🚀 सिस्टम अपडेट लागू हो गया!',
     otaUpdateAppliedBody: (ver) => `Átrios संस्करण ${ver} पर अपडेट हो गया है। नई सुविधाएँ लोड हो रही हैं...`,
-    alertDefaultTitle: 'Átrios अलर्ट'
+    alertDefaultTitle: 'Átrios अलर्ट',
+    syncingWithCloud: 'क्लाउड से सिंक हो रहा है...'
   },
   'bn-BD': {
     pushBadgeLabel: 'পুশ নোটিফিকেশন',
@@ -1121,7 +1130,8 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     jobsPublishSoonAlert: 'সরাসরি চাকরির বিজ্ঞপ্তি প্রকাশের সুবিধা শীঘ্রই Átrios Work-এ চালু হবে। আপডেটের জন্য সাথেই থাকুন!',
     otaUpdateAppliedTitle: '🚀 সিস্টেম আপডেট সম্পন্ন হয়েছে!',
     otaUpdateAppliedBody: (ver) => `Átrios সংস্করণ ${ver}-এ আপডেট হয়েছে। নতুন ফিচার লোড হচ্ছে...`,
-    alertDefaultTitle: 'Átrios অ্যালার্ট'
+    alertDefaultTitle: 'Átrios অ্যালার্ট',
+    syncingWithCloud: 'ক্লাউডের সাথে সিঙ্ক হচ্ছে...'
   }
 };
 

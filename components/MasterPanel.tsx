@@ -181,6 +181,8 @@ interface MasterPanelProps {
 
 const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleChange }) => {
   const t = translations[locale];
+  const localeRef = useRef<Locale>(locale);
+  localeRef.current = locale;
   const [isSyncing, setIsSyncing] = useState(false);
   const [activeTab, setActiveTab] = useState<'home' | 'users' | 'notifications' | 'messages' | 'coupons' | 'store' | 'products' | 'push' | 'jobs' | 'hero_video' | 'banners' | 'client_requests' | 'backup' | 'app_update'>('home');
   const [mobileNavOpen, setMobileNavOpen] = useState(true);
@@ -281,9 +283,10 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     if (perm === 'granted') {
       triggerPushNotificationSubmit(
         "Átrios App",
-        "Perfeito! Notificações com o logo oficial da Átrios ativadas com sucesso. 🎉"
+        "Perfeito! Notificações com o logo oficial da Átrios ativadas com sucesso. 🎉",
+        { targetLocale: localeRef.current, sourceLang: 'pt' }
       );
-      registerMasterPushSubscription(locale);
+      registerMasterPushSubscription(localeRef.current);
     } else if (perm === 'denied') {
       alert('As notificações foram negadas. Se desejar receber avisos de cadastro, por favor ative-as nas definições de segurança do seu telemóvel ou navegador.');
     }
@@ -302,7 +305,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     }
     triggerPushNotificationSubmit(
       "Teste de Notificação 🏗️",
-      "Esta é uma demonstração de como as notificações com o logotipo oficial do Átrios aparecem no seu telemóvel!"
+      "Esta é uma demonstração de como as notificações com o logotipo oficial do Átrios aparecem no seu telemóvel!",
+      { targetLocale: localeRef.current, sourceLang: 'pt' }
     );
     try {
       await fetch('/api/push/notify-master', {
@@ -312,7 +316,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
           type: 'test',
           details: {
             title: "Átrios Master 🏗️",
-            body: "Teste de notificação recebido com sucesso no seu telemóvel/computador!"
+            body: "Teste de notificação recebido com sucesso no seu telemóvel/computador!",
+            sourceLang: 'pt'
           }
         })
       });
@@ -698,7 +703,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
          setLastUnlockAlert(newReq.name);
          triggerPushNotificationSubmit(
            "Solicitação de Desbloqueio 🔑",
-           `A empresa ${newReq.name} solicitou o desbloqueio da conta para editar dados nas Definições.`
+           `A empresa ${newReq.name} solicitou o desbloqueio da conta para editar dados nas Definições.`,
+           { targetLocale: localeRef.current, sourceLang: 'pt' }
          );
        }
     }
@@ -710,7 +716,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       newlyAdded.forEach(newC => {
         triggerPushNotificationSubmit(
           "Novo Cadastro de Usuário! 👤",
-          `A empresa "${newC.name}" (${newC.email}) acabou de se cadastrar no Átrios App!`
+          `A empresa "${newC.name}" (${newC.email}) acabou de se cadastrar no Átrios App!`,
+          { targetLocale: localeRef.current, sourceLang: 'pt' }
         );
       });
     }
@@ -731,16 +738,19 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
          if (isPasswordReset) {
            triggerPushNotificationSubmit(
              "Solicitação de Nova Senha 🔑",
-             `O utilizador "${sender.name}" (${sender.email}) solicitou a recuperação/redefinição de senha da sua conta.`
+             `O utilizador "${sender.name}" (${sender.email}) solicitou a recuperação/redefinição de senha da sua conta.`,
+             { targetLocale: localeRef.current, sourceLang: 'pt' }
            );
          } else {
            void (async () => {
-             const alertBody = (last.translatedContent && last.translatedContent !== last.content && normalizeChatLang(locale) === 'pt')
+             const curLoc = localeRef.current;
+             const alertBody = (last.translatedContent && last.translatedContent !== last.content && normalizeChatLang(curLoc) === 'pt')
                ? last.translatedContent
-               : await translateChatMessageCached(last.id, last.content, locale, 'auto').catch(() => displayLastText);
+               : await translateChatMessageCached(last.id, last.content, curLoc, 'auto').catch(() => displayLastText);
              triggerPushNotificationSubmit(
                `Mensagem de ${sender.name} 💬`,
-               alertBody
+               alertBody,
+               { targetLocale: curLoc, sourceLang: 'pt' }
              );
            })();
          }
@@ -764,7 +774,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         const newBudgetCount = mappedBudgets.length - prevBudgetsCount.current;
         triggerPushNotificationSubmit(
           "Novo Pedido de Orçamento! 📑",
-          `${newBudgetCount} novo(s) orçamento(s) registado(s) na plataforma.`
+          `${newBudgetCount} novo(s) orçamento(s) registado(s) na plataforma.`,
+          { targetLocale: localeRef.current, sourceLang: 'pt' }
         );
       }
       prevBudgetsCount.current = mappedBudgets.length;
@@ -966,16 +977,19 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 if (isPasswordReset) {
                   triggerPushNotificationSubmit(
                     "Solicitação de Nova Senha 🔑",
-                    `O utilizador "${senderName}" (${sender ? sender.email : ''}) solicitou recuperação de senha.`
+                    `O utilizador "${senderName}" (${sender ? sender.email : ''}) solicitou recuperação de senha.`,
+                    { targetLocale: localeRef.current, sourceLang: 'pt' }
                   );
                 } else {
                   void (async () => {
-                    const alertBody = (newMessage.translatedContent && newMessage.translatedContent !== newMessage.content && normalizeChatLang(locale) === 'pt')
+                    const curLoc = localeRef.current;
+                    const alertBody = (newMessage.translatedContent && newMessage.translatedContent !== newMessage.content && normalizeChatLang(curLoc) === 'pt')
                       ? newMessage.translatedContent
-                      : await translateChatMessageCached(newMessage.id, newMessage.content, locale, 'auto').catch(() => displayMsgText);
+                      : await translateChatMessageCached(newMessage.id, newMessage.content, curLoc, 'auto').catch(() => displayMsgText);
                     triggerPushNotificationSubmit(
                       `Mensagem de ${senderName} 💬`,
-                      alertBody
+                      alertBody,
+                      { targetLocale: curLoc, sourceLang: 'pt' }
                     );
                   })();
                 }
@@ -1036,7 +1050,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 setLastUnlockAlert(updatedCompany.name);
                 triggerPushNotificationSubmit(
                   "Acesso Solicitado 🔑",
-                  `A empresa ${updatedCompany.name} solicitou o desbloqueio da sua conta.`
+                  `A empresa ${updatedCompany.name} solicitou o desbloqueio da sua conta.`,
+                  { targetLocale: localeRef.current, sourceLang: 'pt' }
                 );
               }
               
@@ -1095,7 +1110,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               if (payload.eventType === 'INSERT') {
                 triggerPushNotificationSubmit(
                   "Novo Cadastro de Usuário! 👤",
-                  `A empresa "${updatedCompany.name}" acabou de se registar no Átrios App!`
+                  `A empresa "${updatedCompany.name}" acabou de se registar no Átrios App!`,
+                  { targetLocale: localeRef.current, sourceLang: 'pt' }
                 );
               }
             }
@@ -1150,7 +1166,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             const prodName = payload['new']?.productName || payload['new']?.product_name || 'Produto';
             triggerPushNotificationSubmit(
               "Novo Pedido na Loja! 🛒",
-              `Novo pedido recebido: ${prodName}`
+              `Novo pedido recebido: ${prodName}`,
+              { targetLocale: localeRef.current, sourceLang: 'pt' }
             );
           }
           loadData();
@@ -1172,7 +1189,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             const specialty = payload['new']?.specialty || 'Vaga de Trabalho';
             triggerPushNotificationSubmit(
               "Nova Vaga Submetida! 💼",
-              `Nova vaga submetida para avaliação: ${specialty}`
+              `Nova vaga submetida para avaliação: ${specialty}`,
+              { targetLocale: localeRef.current, sourceLang: 'pt' }
             );
           }
           loadData();
@@ -1195,7 +1213,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             const totalStr = total ? ` (€${total})` : '';
             triggerPushNotificationSubmit(
               "Novo Pedido de Orçamento! 📑",
-              `Solicitação de orçamento recebida de ${clientName}${totalStr}`
+              `Solicitação de orçamento recebida de ${clientName}${totalStr}`,
+              { targetLocale: localeRef.current, sourceLang: 'pt' }
             );
           }
           loadData();
@@ -1217,7 +1236,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             const projectType = raw?.projectType || raw?.project_type || raw?.title || 'Projeto Especial';
             triggerPushNotificationSubmit(
               "Nova Solicitação Especial! 🎨",
-              `Novo projeto personalizado recebido de ${clientName}: ${projectType}`
+              `Novo projeto personalizado recebido de ${clientName}: ${projectType}`,
+              { targetLocale: localeRef.current, sourceLang: 'pt' }
             );
           }
           loadData();
@@ -1238,7 +1258,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             const candName = raw?.full_name || raw?.fullName || raw?.name || 'Candidato';
             triggerPushNotificationSubmit(
               "Novo Candidato Registado! 👤💼",
-              `Nova candidatura submetida por ${candName}`
+              `Nova candidatura submetida por ${candName}`,
+              { targetLocale: localeRef.current, sourceLang: 'pt' }
             );
           }
           loadData();
@@ -1260,7 +1281,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             const cat = raw?.category || 'Serviço';
             triggerPushNotificationSubmit(
               "Novo Pedido de Obra & Cliente! 🏗️",
-              `Novo pedido de serviço de ${clientName} (${cat})`
+              `Novo pedido de serviço de ${clientName} (${cat})`,
+              { targetLocale: localeRef.current, sourceLang: 'pt' }
             );
           }
           fetchClientRequestsFromSupabase().then(reqs => setClientRequestsList(reqs));
@@ -1268,32 +1290,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       )
       .subscribe();
 
-    // Subscrição em tempo real para notificações push globais no Master (0ms de latência via WebSocket)
-    const globalPushChannel = supabase
-      .channel('global-push-notifications')
-      .on(
-        'broadcast',
-        { event: 'push' },
-        (payload) => {
-          console.log('[Master Realtime Push Received]', payload);
-          if (payload?.payload) {
-            const { title, body, targetAudience, data } = payload.payload;
-            const targetLower = String(targetAudience || 'all').toLowerCase();
-            const isForMaster = targetLower === 'master' || targetLower === 'all' || targetLower === 'landing';
-            if (title && body && isForMaster) {
-              triggerPushNotificationSubmit(title, body, {
-                ...(data || {}),
-                targetLocale: locale,
-                alreadyLocalized: locale.startsWith('pt'),
-                inAppOnly: targetLower !== 'master'
-              });
-            }
-          }
-        }
-      )
-      .subscribe();
-
-    globalPushChannelRef.current = globalPushChannel;
+    // Nota: o canal permanente 'global-push-notifications' é gerido pelo App.tsx raiz (evita colisão no removeChannel).
 
     // Sincronização de solicitações de orçamentos e dados gerais a cada 10 minutos (economia de banco)
     const budgetSyncInterval = setInterval(() => {
@@ -1366,7 +1363,6 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       supabase.removeChannel(customOrdersChannel);
       supabase.removeChannel(candidatesChannel);
       supabase.removeChannel(clientRequestsChannel);
-      supabase.removeChannel(globalPushChannel);
       globalPushChannelRef.current = null;
       clearInterval(budgetSyncInterval);
       clearInterval(expiryRealtimeCheckInterval);
@@ -1389,7 +1385,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       body: JSON.stringify({
         companyId: job.companyId,
         title: 'Vaga de Trabalho Aprovada! 🎉',
-        body: `A sua vaga para "${job.specialty}" em ${job.location} foi aprovada e já se encontra ativa no Átrios Work.`
+        body: `A sua vaga para "${job.specialty}" em ${job.location} foi aprovada e já se encontra ativa no Átrios Work.`,
+        sourceLang: 'pt'
       })
     }).catch(err => console.warn("Push notify user failed:", err));
   };
@@ -1423,7 +1420,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         title: isAdjustment ? 'Ajuste Solicitado na Vaga ⚠️' : 'Vaga de Trabalho Desaprovada ❌',
         body: isAdjustment
           ? `O suporte solicitou um ajuste na sua vaga${specStr}: "${jobFeedbackText}"`
-          : `A sua vaga de trabalho${specStr} não foi aprovada. Motivo: "${jobFeedbackText}"`
+          : `A sua vaga de trabalho${specStr} não foi aprovada. Motivo: "${jobFeedbackText}"`,
+        sourceLang: 'pt'
       })
     }).catch(err => console.warn("Push notify user failed:", err));
     setJobFeedbackModal(null);
@@ -1855,7 +1853,10 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       alert(locale.startsWith('pt') ? 'Por favor, insira o título de teste e a mensagem!' : 'Please enter active title and message to test!');
       return;
     }
-    triggerPushNotificationSubmit(pushTitle, pushBody);
+    triggerPushNotificationSubmit(pushTitle, pushBody, {
+      targetLocale: localeRef.current,
+      sourceLang: localeRef.current.startsWith('pt') ? 'pt' : 'auto'
+    });
   };
 
   const broadcastUnlockStatus = (companyId: string, canEdit: boolean) => {
@@ -1935,12 +1936,21 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       const content = newCanEdit 
         ? "🔓 DESBLOQUEIO CONCEDIDO: O administrador Master autorizou a alteração dos dados da sua empresa nas Definições."
         : "🔒 DESBLOQUEIO REVOGADO: As Definições da empresa foram bloqueadas novamente pelo administrador Master.";
-      
+      const targetUserLocale = company.lastLocale || 'pt-PT';
+      let translatedContent: string | undefined;
+      if (!targetUserLocale.toLowerCase().startsWith('pt')) {
+        try {
+          const tr = await translateMessage(content, targetUserLocale, 'pt');
+          if (tr && tr !== content) translatedContent = tr;
+        } catch {}
+      }
+
       const notifyMsg: SupportMessage = {
         id: generateShortId(),
         companyId: company.id,
         senderRole: 'master',
         content,
+        ...(translatedContent ? { translatedContent } : {}),
         timestamp: new Date().toISOString(),
         read: false
       };
@@ -1952,7 +1962,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         body: JSON.stringify({
           companyId: company.id,
           title: newCanEdit ? "Acesso Liberado! 🔑" : "Acesso Bloqueado 🔒",
-          body: content
+          body: content,
+          sourceLang: 'pt'
         })
       }).catch(err => console.error('Error sending unlock push to user:', err));
     } catch (e) {
@@ -2100,7 +2111,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         body: JSON.stringify({
           companyId: targetOrder.companyId,
           title: 'Atualização do Pedido da Loja! 🛍️',
-          body: `O seu pedido de "${targetOrder.productName}" foi atualizado para: ${statusText}`
+          body: `O seu pedido de "${targetOrder.productName}" foi atualizado para: ${statusText}`,
+          sourceLang: 'pt'
         })
       }).catch(err => console.error('Error sending order status push:', err));
     }
@@ -2150,7 +2162,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         body: JSON.stringify({
           companyId: targetOrder.companyId,
           title: 'Atualização do Pedido Personalizado! 🎨',
-          body: `O seu pedido de "${targetOrder.itemName}" foi atualizado para: ${statusText}`
+          body: `O seu pedido de "${targetOrder.itemName}" foi atualizado para: ${statusText}`,
+          sourceLang: 'pt'
         })
       }).catch(err => console.error('Error sending custom order push:', err));
     }
@@ -5215,14 +5228,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
         {activeTab === 'hero_video' && (
           <MasterHeroVideoSettings 
-            onSuccessToast={(msg) => triggerPushNotificationSubmit('Vídeo Hero', msg)} 
+            onSuccessToast={(msg) => triggerPushNotificationSubmit('Vídeo Hero', msg, { targetLocale: localeRef.current, sourceLang: 'pt' })} 
           />
         )}
 
         {/* TAB: Banners de Apresentação em Tela Cheia (Tabela Supabase: intro_banners) */}
         {activeTab === 'banners' && (
           <MasterIntroBannersSettings 
-            onSuccessToast={(msg) => triggerPushNotificationSubmit('Banners de Apresentação', msg)}
+            onSuccessToast={(msg) => triggerPushNotificationSubmit('Banners de Apresentação', msg, { targetLocale: localeRef.current, sourceLang: 'pt' })}
           />
         )}
 

@@ -33,6 +33,7 @@ import { getStoredJobOffers, saveJobOffer, deleteJobOffer, generateShortId, fetc
 import { supabase, syncToCloud, safeFetch } from '../services/supabase';
 import { Locale, jobOffersTranslations } from '../translations';
 import { getSystemStrings } from '../services/systemMessagesI18n';
+import { translateSystemNotificationPair } from '../services/pushService';
 
 interface JobOffersProps {
   company: Company;
@@ -229,10 +230,18 @@ export const JobOffers: React.FC<JobOffersProps> = ({ company, locale = 'pt-PT' 
           loadCandidates();
           loadOffers();
           if (payload?.payload?.title || payload?.payload?.candidateName) {
-            const title = payload.payload.title || 'Novo Candidato Recebido!';
-            const body = payload.payload.body || `Um novo candidato (${payload.payload.candidateName}) foi disponibilizado para a sua vaga.`;
-            setCandidateNotification({ title, body });
-            setTimeout(() => setCandidateNotification(null), 10000);
+            const rawTitle = payload.payload.title || 'Novo Candidato Recebido!';
+            const rawBody = payload.payload.body || `Um novo candidato (${payload.payload.candidateName}) foi disponibilizado para a sua vaga.`;
+            const srcLang = payload.payload.sourceLang || 'pt';
+            if (String(locale || '').toLowerCase().startsWith('pt')) {
+              setCandidateNotification({ title: rawTitle, body: rawBody });
+              setTimeout(() => setCandidateNotification(null), 10000);
+            } else {
+              void translateSystemNotificationPair(rawTitle, rawBody, locale, srcLang).then((loc) => {
+                setCandidateNotification({ title: loc.title || rawTitle, body: loc.body || rawBody });
+                setTimeout(() => setCandidateNotification(null), 10000);
+              });
+            }
           }
         }
       )
@@ -241,7 +250,7 @@ export const JobOffers: React.FC<JobOffersProps> = ({ company, locale = 'pt-PT' 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [company.id]);
+  }, [company.id, locale]);
 
   const canCreateJobOffers = React.useMemo(() => {
     if (!company) return false;
