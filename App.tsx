@@ -1258,9 +1258,16 @@ const App: React.FC = () => {
         } catch (e) {}
       }
 
+      const nonMasterKnown =
+        knownIdentity &&
+        String(knownIdentity.id || '').toLowerCase() !== 'master' &&
+        String(knownIdentity.role || '').toLowerCase() !== 'master'
+          ? knownIdentity
+          : null;
+
       const effectiveUser = isClient
         ? null
-        : (currentUser || (view !== 'landing' ? knownIdentity : (knownIdentity?.id !== 'master' ? knownIdentity : null)));
+        : (currentUser || nonMasterKnown);
 
       const cId = isMaster
         ? 'master'
@@ -2227,6 +2234,7 @@ const App: React.FC = () => {
                 curr.plan !== mappedComp.plan ||
                 curr.unlockRequested !== mappedComp.unlockRequested ||
                 curr.subscriptionExpiresAt !== mappedComp.subscriptionExpiresAt ||
+                Boolean(curr.isBlocked) !== Boolean(mappedComp.isBlocked) ||
                 prevCanEdit !== newCanEdit
               ) {
                 const updatedUser: Company = {

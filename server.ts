@@ -1803,6 +1803,7 @@ async function startServer() {
           };
           if (incomingPass) sbPatch.password = incomingPass;
           if (company.lastLocale) sbPatch.lastLocale = company.lastLocale;
+          if (company.isBlocked !== undefined) sbPatch.isBlocked = Boolean(company.isBlocked);
           await supabase.from("companies").upsert(sbPatch, { onConflict: "id" });
         } catch (sbErr) {
           console.warn("[Hybrid Engine] Supabase backfill warning:", sbErr);

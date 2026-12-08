@@ -2005,9 +2005,26 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     loadData();
   };
 
-  const toggleBlock = async (company: Company) => { 
+  const toggleBlock = async (company: Company) => {
     const willBlock = !company.isBlocked;
-    await saveCompany({ ...company, isBlocked: willBlock }); 
+    const label = company.name || company.email || company.id;
+    const confirmMsg = willBlock
+      ? `Tem a certeza que deseja SUSPENDER a conta de "${label}"?\n\nO utilizador ficará impedido de aceder à conta até ser reativado.`
+      : `Deseja REATIVAR a conta de "${label}"?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    const updated = { ...company, isBlocked: willBlock };
+    await saveCompany(updated);
+    try {
+      await supabase.from('companies').update({ isBlocked: willBlock }).eq('id', company.id);
+    } catch (err) {
+      console.warn('Direct Supabase update error in toggleBlock:', err);
+    }
+    setCompanies(prev => {
+      const next = prev.map(c => c.id === company.id ? updated : c);
+      companiesRef.current = next;
+      return next;
+    });
     fetch('/api/push/notify-user', {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -2021,7 +2038,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         sourceLang: 'pt'
       })
     }).catch(() => {});
-    loadData(); 
+    loadData();
   };
 
   const handleResetPasswordSubmit = async (e: React.FormEvent) => {

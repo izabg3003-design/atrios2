@@ -121,6 +121,7 @@ export interface SyncResult {
         website: rawData.website ? String(rawData.website) : null,
         isManual: Boolean(rawData.isManual ?? rawData.is_manual ?? false),
         verified: rawData.verified !== undefined ? Boolean(rawData.verified) : true,
+        isBlocked: Boolean(rawData.isBlocked ?? rawData.is_blocked ?? false),
         canEditSensitiveData: Boolean(rawData.canEditSensitiveData ?? rawData.can_edit_sensitive_data ?? false),
         unlockRequested: Boolean(rawData.unlockRequested ?? rawData.unlock_requested ?? false)
       };

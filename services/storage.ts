@@ -253,7 +253,11 @@ export const mapCompanyFromSupabase = (data: any): Company => {
     isManual: Boolean(raw.isManual || raw.is_manual || localComp?.isManual),
     canEditSensitiveData: canEdit,
     unlockRequested: unlockReq,
-    isBlocked: Boolean(raw.isBlocked || raw.is_blocked || localComp?.isBlocked),
+    isBlocked: raw.isBlocked !== undefined && raw.isBlocked !== null
+      ? Boolean(raw.isBlocked)
+      : (raw.is_blocked !== undefined && raw.is_blocked !== null
+          ? Boolean(raw.is_blocked)
+          : Boolean(localComp?.isBlocked)),
     verified: raw.verified !== undefined ? Boolean(raw.verified) : (localComp?.verified !== undefined ? localComp.verified : true),
     customServices: parsedCustomServices,
     masterNotes: raw.masterNotes || raw.master_notes || raw.masternotes || localComp?.masterNotes || '',
