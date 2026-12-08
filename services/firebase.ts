@@ -31,7 +31,7 @@ export { app, messaging };
  * Solicita permissão para receber notificações e obtém o Token do Firebase Cloud Messaging (FCM).
  * Inclui tratamento defensivo de erros e cache para entrega instantânea.
  */
-export const requestFcmToken = async (): Promise<string | null> => {
+export const requestFcmToken = async (preferredVapidKey?: string): Promise<string | null> => {
   if (!messaging || typeof window === 'undefined') {
     console.warn('FCM não é suportado neste navegador ou dispositivo.');
     return null;
@@ -73,13 +73,14 @@ export const requestFcmToken = async (): Promise<string | null> => {
     }
 
     if (!registration?.active) {
-      return localStorage.getItem('atrios_fcm_token') || null;
+      return null;
     }
 
     // Preparar opções de subscrição FCM com VAPID Key alinhada com o servidor WebPush
+    const effectiveVapid = (preferredVapidKey && preferredVapidKey.trim()) || (VAPID_KEY && VAPID_KEY.trim()) || '';
     const options: { vapidKey?: string; serviceWorkerRegistration?: ServiceWorkerRegistration } = {};
-    if (VAPID_KEY && VAPID_KEY.trim()) {
-      options.vapidKey = VAPID_KEY.trim();
+    if (effectiveVapid) {
+      options.vapidKey = effectiveVapid;
     }
     if (registration) {
       options.serviceWorkerRegistration = registration;
@@ -97,14 +98,11 @@ export const requestFcmToken = async (): Promise<string | null> => {
       console.log('[FCM Token] Token obtido com sucesso:', token);
       localStorage.setItem('atrios_fcm_token', token);
       return token;
-    } else {
-      const cached = localStorage.getItem('atrios_fcm_token');
-      return cached || null;
     }
+    return null;
   } catch (error: any) {
     console.warn('[FCM] Aviso na obtenção de token FCM:', error?.message || error);
-    const cached = typeof window !== 'undefined' ? localStorage.getItem('atrios_fcm_token') : null;
-    return cached || null;
+    return null;
   }
 };
 

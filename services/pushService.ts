@@ -10,6 +10,7 @@ export interface PushSubscriptionMetadata {
   companyName?: string;
   locale?: string;
   explicitLocaleChange?: boolean;
+  resetMaster?: boolean;
 }
 
 export function resolveDeviceLocale(explicitLocale?: string): string {
@@ -274,11 +275,15 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
     const shouldPreserveNonPt = !metadata.explicitLocaleChange;
     void persistSwDeviceLocale(activeDeviceLocale, { preserveNonPtIfPt: shouldPreserveNonPt });
 
+    let activeReg: ServiceWorkerRegistration | null = null;
+    let syncedServerPublicKey = VAPID_PUBLIC_KEY_FALLBACK;
+
     // 1. Web Push (VAPID) registration — always verified against server VAPID publicKey
     if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
       if (Notification.permission === 'granted') {
         try {
           const reg = await resolveActiveServiceWorker();
+          activeReg = reg;
           if (!reg || !reg.active) {
             lastPushRegistrationError = lastPushRegistrationError || 'Service Worker ainda a ativar neste navegador.';
           } else {
@@ -304,16 +309,13 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
             };
 
             const serverPublicKey = await fetchPublicKey();
+            syncedServerPublicKey = serverPublicKey;
             const convertedKey = serverPublicKey ? urlBase64ToUint8Array(serverPublicKey) : null;
-            const lastSyncedVapidKey = (() => {
-              try { return localStorage.getItem('atrios_vapid_pub_synced') || ''; } catch { return ''; }
-            })();
 
             if (subscription && convertedKey && serverPublicKey) {
               const existingKey = subscription.options?.applicationServerKey;
               const hasKeyMismatch = existingKey && !uint8ArraysEqual(new Uint8Array(existingKey), convertedKey);
-              const missingKeyOnOldSub = !existingKey && lastSyncedVapidKey !== serverPublicKey;
-              if (hasKeyMismatch || missingKeyOnOldSub) {
+              if (hasKeyMismatch) {
                 console.warn('[PushService] Subscrição Web Push antiga/divergente detetada. A renovar subscrição...');
                 await subscription.unsubscribe().catch(() => {});
                 subscription = null;
@@ -327,22 +329,21 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
                   applicationServerKey: convertedKey
                 });
               } catch (subErr: any) {
-                // Se falhou por subscrição residual inconsistente no navegador, limpar e tentar uma vez mais
+                // Limpar eventual subscrição residual ou aguardar breve intervalo antes de tentar novamente
                 try {
                   const stale = await reg.pushManager.getSubscription().catch(() => null);
                   if (stale) {
                     await stale.unsubscribe().catch(() => {});
-                    subscription = await reg.pushManager.subscribe({
-                      userVisibleOnly: true,
-                      applicationServerKey: convertedKey
-                    });
                   } else {
-                    lastPushRegistrationError = `PushManager subscribe: ${subErr?.message || subErr}`;
-                    console.warn('[PushService] Web Push subscribe failed:', subErr?.message || subErr);
+                    await new Promise((r) => setTimeout(r, 600));
                   }
+                  subscription = await reg.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: convertedKey
+                  });
                 } catch (retrySubErr: any) {
                   lastPushRegistrationError = `PushManager subscribe: ${retrySubErr?.message || retrySubErr}`;
-                  console.warn('[PushService] Web Push subscribe retry failed:', retrySubErr?.message || retrySubErr);
+                  console.warn('[PushService] Web Push subscribe retry failed:', retrySubErr?.message || retrySubErr || subErr);
                 }
               }
             }
@@ -357,7 +358,8 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
                 phone: metadata.phone || '',
                 name: metadata.name || metadata.companyName || '',
                 locale: resolveDeviceLocale(metadata.locale),
-                explicitLocaleChange: Boolean(metadata.explicitLocaleChange)
+                explicitLocaleChange: Boolean(metadata.explicitLocaleChange),
+                resetMaster: Boolean(metadata.resetMaster)
               };
 
               const res = await postPushJsonWithRetry('/api/push/subscribe', payload);
@@ -387,10 +389,10 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
       }
     }
 
-    // 2. Firebase Cloud Messaging (FCM) registration — nunca ignorado mesmo se WebPush falhou
+    // 2. Firebase Cloud Messaging (FCM) registration usando a mesma VAPID key do servidor
     try {
       if ('Notification' in window && Notification.permission === 'granted') {
-        fcmToken = await requestFcmToken();
+        fcmToken = await requestFcmToken(syncedServerPublicKey);
         if (fcmToken) {
           const payload = {
             token: fcmToken,
@@ -401,7 +403,8 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
             phone: metadata.phone || '',
             name: metadata.name || metadata.companyName || '',
             locale: resolveDeviceLocale(metadata.locale),
-            explicitLocaleChange: Boolean(metadata.explicitLocaleChange)
+            explicitLocaleChange: Boolean(metadata.explicitLocaleChange),
+            resetMaster: Boolean(metadata.resetMaster)
           };
 
           const res = await postPushJsonWithRetry('/api/push/fcm-subscribe', payload);
@@ -410,6 +413,35 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
             fcmSuccess = true;
             if (webSuccess) lastPushRegistrationError = '';
             console.log('[PushService] FCM token synced with backend:', metadata.companyId);
+          }
+        }
+
+        // Garantir que se o SDK do FCM criou/rotacionou a subscrição PushManager, o endpoint final seja imediatamente salvo no backend
+        if (activeReg?.active && 'pushManager' in activeReg) {
+          const postFcmSub = await activeReg.pushManager.getSubscription().catch(() => null);
+          if (postFcmSub?.endpoint && (!webSuccess || postFcmSub.endpoint !== subscription?.endpoint)) {
+            subscription = postFcmSub;
+            const resSync = await postPushJsonWithRetry('/api/push/subscribe', {
+              subscription: postFcmSub,
+              companyId: metadata.companyId || 'guest',
+              plan: metadata.plan || 'free',
+              email: metadata.email || '',
+              role: metadata.role || (metadata.companyId === 'master' ? 'master' : 'user'),
+              phone: metadata.phone || '',
+              name: metadata.name || metadata.companyName || '',
+              locale: resolveDeviceLocale(metadata.locale),
+              explicitLocaleChange: Boolean(metadata.explicitLocaleChange),
+              resetMaster: Boolean(metadata.resetMaster)
+            });
+            if (resSync.ok) {
+              webSuccess = true;
+              lastPushRegistrationError = '';
+              try {
+                localStorage.setItem('atrios_vapid_pub_synced', syncedServerPublicKey);
+                localStorage.setItem('atrios_web_push_endpoint', postFcmSub.endpoint);
+              } catch {}
+              console.log('[PushService] Final Web Push endpoint synced after FCM:', metadata.companyId);
+            }
           }
         }
       }

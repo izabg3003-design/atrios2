@@ -2079,16 +2079,30 @@ export const saveClientServiceRequest = async (
     // 4. Notificar via push (Master notifica todos se autenticado como Master; pedidos públicos notificam o Master)
     try {
       if (getAuthRole() === 'master') {
-        fetch('/api/push/notify-all', {
-          method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            title: `Novo Pedido de Orçamento: ${newReq.title} 🛠️`,
-            body: `${newReq.clientName} em ${newReq.location} está a solicitar orçamento para "${newReq.title}". Clique para ver!`,
-            url: '/',
-            sourceLang: 'pt'
-          })
-        }).catch(() => {});
+        if (newReq.assignedCompanyId) {
+          fetch('/api/push/notify-user', {
+            method: 'POST',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              companyId: newReq.assignedCompanyId,
+              title: `Nova Obra Atribuída: ${newReq.title} 🏗️`,
+              body: `O pedido de ${newReq.clientName} em ${newReq.location} foi atribuído à sua empresa!`,
+              url: '/',
+              sourceLang: 'pt'
+            })
+          }).catch(() => {});
+        } else {
+          fetch('/api/push/notify-all', {
+            method: 'POST',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              title: `Novo Pedido de Orçamento: ${newReq.title} 🛠️`,
+              body: `${newReq.clientName} em ${newReq.location} está a solicitar orçamento para "${newReq.title}". Clique para ver!`,
+              url: '/',
+              sourceLang: 'pt'
+            })
+          }).catch(() => {});
+        }
       } else {
         fetch('/api/push/notify-master', {
           method: 'POST',

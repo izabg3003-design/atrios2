@@ -5649,6 +5649,22 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           await saveClientServiceRequest(updated);
                           setClientRequestsList(prev => prev.map(r => r.id === updated.id ? updated : r));
                           setSelectedClientRequestModal(updated);
+                          if (updated.clientPhone || updated.clientEmail) {
+                            const statusLabel = st === 'open' ? 'Aberto' : st === 'in_progress' ? 'Em Andamento 🔨' : st === 'completed' ? 'Concluído ✅' : 'Cancelado ❌';
+                            fetch('/api/push/notify-client', {
+                              method: 'POST',
+                              headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                              body: JSON.stringify({
+                                clientPhone: updated.clientPhone,
+                                clientEmail: updated.clientEmail,
+                                clientId: updated.id,
+                                title: 'Atualização do Pedido de Serviço 🛠️',
+                                body: `O estado do seu pedido "${updated.projectTitle}" foi atualizado para: ${statusLabel}.`,
+                                sourceLang: 'pt',
+                                url: '/?view=client-portal'
+                              })
+                            }).catch(() => {});
+                          }
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase transition-all cursor-pointer ${
                           selectedClientRequestModal.status === st

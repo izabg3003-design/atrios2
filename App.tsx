@@ -1240,8 +1240,11 @@ const App: React.FC = () => {
     }
   }, [currentUser, locale]);
 
+  const webPushAutoRetryCountRef = useRef<number>(0);
+
   // Sincronização unificada do token FCM e Web Push (VAPID) com o backend + re-sincronização ao voltar para primeiro plano
   useEffect(() => {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const syncDeviceSubscriptions = () => {
       let knownIdentity: any = null;
       try {
@@ -1249,7 +1252,8 @@ const App: React.FC = () => {
         if (saved) knownIdentity = JSON.parse(saved);
       } catch (e) {}
 
-      const isMaster = view === 'master';
+      const hasActiveMasterAuth = getAuthRole() === 'master' && Boolean(getAuthToken());
+      const isMaster = view === 'master' || (hasActiveMasterAuth && !currentUser && view !== 'client-portal');
       const isClient = view === 'client-portal';
       let clientSessionPhone = '';
       if (isClient) {
@@ -1325,6 +1329,15 @@ const App: React.FC = () => {
                 setFcmToken(res.fcmToken);
               }
               await refreshDevicePushStatus();
+              if (!res.webSuccess && webPushAutoRetryCountRef.current < 2) {
+                webPushAutoRetryCountRef.current += 1;
+                if (retryTimer) clearTimeout(retryTimer);
+                retryTimer = setTimeout(() => {
+                  syncDeviceSubscriptions();
+                }, 3000);
+              } else if (res.webSuccess) {
+                webPushAutoRetryCountRef.current = 0;
+              }
             })
             .catch(async err => {
               console.warn('[AutoRegister] Push subscription sync skipped:', err);
@@ -1383,6 +1396,7 @@ const App: React.FC = () => {
     window.addEventListener('atrios_push_permission_updated', handleImmediatePushSync);
     window.addEventListener('atrios_install_pwa_closed', handleInstallPwaClosed);
     return () => {
+      if (retryTimer) clearTimeout(retryTimer);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('online', handleImmediatePushSync);
@@ -3787,6 +3801,15 @@ const App: React.FC = () => {
             currentUserRef.current = null;
             saveSession(null);
             setView('landing');
+            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+              void registerPushSubscription({
+                companyId: 'guest',
+                plan: 'free',
+                role: 'guest',
+                locale: localeRef.current || 'pt-PT',
+                resetMaster: true
+              }).catch(() => {});
+            }
           }}
           locale={masterLocale}
           onLocaleChange={handleMasterSelectLocale}

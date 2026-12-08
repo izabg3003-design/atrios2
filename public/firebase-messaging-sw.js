@@ -1,6 +1,6 @@
-// Service Worker Unificado para Átrios App (v1.3.18)
+// Service Worker Unificado para Átrios App (v1.3.19)
 // Suporta PWA (Caching), Web Push Padrão (VAPID) e Firebase Cloud Messaging (FCM) em Segundo Plano (App Fechado)
-const SW_VERSION = '1.3.18';
+const SW_VERSION = '1.3.19';
 
 const TAG_DEDUP_WINDOW_MS = 60000;
 const CONTENT_DEDUP_WINDOW_MS = 2500;
@@ -239,7 +239,7 @@ async function fetchTargetLocaleFromServer(data) {
     if (effectivePhone) params.set('phone', effectivePhone);
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 1600) : null;
     try {
       const origin = (self.location && self.location.origin) ? self.location.origin : '';
       const resp = await fetch(`${origin}/api/push/target-locale?${params.toString()}`, {
@@ -336,7 +336,7 @@ async function translateFieldViaPublicGoogleInSw(cleanText, sourceLang, targetLa
 
   const runDirect = async (src) => {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 3200) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 2200) : null;
     try {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(src)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(cleanText)}`;
       const resp = await fetch(url, { signal: controller ? controller.signal : undefined });
@@ -371,33 +371,29 @@ async function translateFieldInSw(text, sourceLang, targetLang) {
     return swTranslationCache.get(cacheKey);
   }
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
-    try {
-      const origin = (self.location && self.location.origin) ? self.location.origin : '';
-      const resp = await fetch(`${origin}/api/translate`, {
-        method: 'POST',
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: cleanText,
-          sourceLang: sourceLang || 'pt',
-          targetLang,
-          context: 'notification'
-        }),
-        signal: controller ? controller.signal : undefined
-      });
-      const contentType = (resp.headers && resp.headers.get('content-type')) || '';
-      if (!resp.ok || resp.redirected || !contentType.toLowerCase().includes('application/json')) {
-        if (attempt === 0) continue;
-        break;
-      }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 2600) : null;
+  try {
+    const origin = (self.location && self.location.origin) ? self.location.origin : '';
+    const resp = await fetch(`${origin}/api/translate`, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: cleanText,
+        sourceLang: sourceLang || 'pt',
+        targetLang,
+        context: 'notification'
+      }),
+      signal: controller ? controller.signal : undefined
+    });
+    const contentType = (resp.headers && resp.headers.get('content-type')) || '';
+    if (resp.ok && !resp.redirected && contentType.toLowerCase().includes('application/json')) {
       const json = await resp.json();
       const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
       const suspicious = isSuspiciousUntranslatedInSw(cleanText, translated, targetLang);
-      if (translated && json?.engine !== 'fallback' && !suspicious) {
+      if (translated && !suspicious && (json?.engine !== 'fallback' || translated.toLowerCase() !== cleanText.toLowerCase())) {
         swTranslationCache.set(cacheKey, translated);
         if (swTranslationCache.size > 100) {
           const first = swTranslationCache.keys().next().value;
@@ -405,23 +401,10 @@ async function translateFieldInSw(text, sourceLang, targetLang) {
         }
         return translated;
       }
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 200));
-        continue;
-      }
-      if (translated && !suspicious) {
-        return translated;
-      }
-      break;
-    } catch {
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 200));
-        continue;
-      }
-      break;
-    } finally {
-      if (timer) clearTimeout(timer);
     }
+  } catch {
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   // Contingency direct public translation if app backend is unreachable or behind proxy cookie-check redirect
@@ -539,7 +522,7 @@ async function resolveSwLocalizedContent(rawTitle, rawBody, data) {
       translateFieldInSw(rawTitle, srcLang, shortLang),
       translateFieldInSw(rawBody, srcLang, shortLang)
     ]),
-    new Promise((resolve) => setTimeout(() => resolve([rawTitle, rawBody]), 8500))
+    new Promise((resolve) => setTimeout(() => resolve([rawTitle, rawBody]), 4500))
   ]);
 
   return {
@@ -668,6 +651,15 @@ async function dispatchSwBackgroundNotification({ rawTitle, rawBody, icon, expli
 
       console.log('[SW] Exibindo notificação no SO (App Fechado / Segundo Plano):', title);
       return await showSafeNotification(title, options);
+    } catch (swErr) {
+      console.warn('[SW] Erro inesperado ao processar notificação em segundo plano; usando fallback imediato:', swErr);
+      return await showSafeNotification(rawTitle || 'Átrios App', {
+        body: rawBody || 'Nova atualização.',
+        icon: icon || '/pwa-192x192.png',
+        tag: explicitTag || buildPerDispatchFallbackTag(),
+        renotify: true,
+        data: additionalData || { url: '/' }
+      });
     } finally {
       inFlightClaimKeys.delete(claimKey);
       inFlightClaimPromises.delete(claimKey);

@@ -1227,6 +1227,21 @@ async function startServer() {
                 .eq("id", companyId);
               
               if (error) console.error("Error updating company plan (invoice.paid):", error);
+              if (!error && invoice.billing_reason === "subscription_cycle" && dispatchPushBroadcastRef) {
+                const planDisplay = isAnn ? "Premium Anual" : "Premium Mensal";
+                dispatchPushBroadcastRef(
+                  "🔄 Assinatura Renovada!",
+                  `A sua assinatura ${planDisplay} foi renovada com sucesso no Átrios App.`,
+                  companyId,
+                  { companyId, type: "subscription_renewed", sourceLang: "pt", url: "/?tab=plans", tag: `sub-renewed-${invoice.id}` }
+                ).catch(() => {});
+                dispatchPushBroadcastRef(
+                  "💰 Renovação de Assinatura Paga!",
+                  `A assinatura ${planDisplay} da empresa "${companyId}" foi renovada automaticamente.`,
+                  "master",
+                  { companyId, type: "sale_renewed", sourceLang: "pt", url: "/?view=master", tag: `sale-renewed-${invoice.id}` }
+                ).catch(() => {});
+              }
             }
           }
           break;
@@ -2386,7 +2401,7 @@ async function startServer() {
 
   // 2. Subscrever um dispositivo de utilizador no browser (Web Push VAPID)
   app.post("/api/push/subscribe", async (req, res) => {
-    const { subscription, companyId, plan, email, role, phone, name, companyName, locale, explicitLocaleChange } = req.body;
+    const { subscription, companyId, plan, email, role, phone, name, companyName, locale, explicitLocaleChange, resetMaster } = req.body;
     if (!subscription || !subscription.endpoint) {
       return res.status(400).json({ error: "Missing subscription object or endpoint URL" });
     }
@@ -2419,15 +2434,16 @@ async function startServer() {
     }
     const oldSub = (oldSubDisk || oldSubCloud) ? mergeSubRecord(oldSubDisk, oldSubCloud) : null;
 
-    // Preservar dados de utilizador registado apenas quando estiver na landing ('guest') ou for a mesma empresa/conta
+    // Preservar dados da conta já registada (incluindo Master no próprio aparelho) quando chegar um ping anónimo 'guest',
+    // exceto quando for explicitamente solicitado logout do Master (`resetMaster: true`) ou login noutra conta.
     const isGuestIncoming = !companyId || companyId === 'guest';
     const isMasterIncoming = String(companyId || '').toLowerCase() === 'master' || String(role || '').toLowerCase() === 'master';
     const oldCompId = oldSub?.companyId ? String(oldSub.companyId) : '';
     const sameIdentity = !oldCompId || oldCompId === 'guest' || oldCompId.toLowerCase() === String(companyId || '').toLowerCase();
-    const preserveOld = (isGuestIncoming && oldCompId.toLowerCase() !== 'master') || sameIdentity;
+    const preserveOld = (isGuestIncoming && !Boolean(resetMaster)) || sameIdentity;
 
     const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
-    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' && oldCompId.toLowerCase() !== 'master' ? oldCompId : (companyId || "guest"));
+    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (preserveOld && oldCompId && oldCompId !== 'guest' ? oldCompId : (companyId || "guest"));
     const isFinalMaster = String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming;
     const rawCandidatePlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
     const finalPlan = isFinalMaster ? 'master' : (String(rawCandidatePlan).toLowerCase() === 'master' ? 'free' : rawCandidatePlan);
@@ -2548,7 +2564,7 @@ async function startServer() {
 
   // 2.1 Subscrever um dispositivo utilizando Firebase Cloud Messaging (FCM)
   app.post("/api/push/fcm-subscribe", async (req, res) => {
-    const { token, companyId, plan, email, role, phone, name, companyName, locale, explicitLocaleChange } = req.body;
+    const { token, companyId, plan, email, role, phone, name, companyName, locale, explicitLocaleChange, resetMaster } = req.body;
     if (!token) {
       return res.status(400).json({ error: "Missing FCM token" });
     }
@@ -2589,15 +2605,16 @@ async function startServer() {
     }
     const oldSub = (oldSubDisk || oldSubCloud) ? mergeSubRecord(oldSubDisk, oldSubCloud) : null;
 
-    // Preservar dados de utilizador registado apenas quando estiver na landing ('guest') ou for a mesma empresa/conta
+    // Preservar dados da conta já registada (incluindo Master no próprio aparelho) quando chegar um ping anónimo 'guest',
+    // exceto quando for explicitamente solicitado logout do Master (`resetMaster: true`) ou login noutra conta.
     const isGuestIncoming = !companyId || companyId === 'guest';
     const isMasterIncoming = String(companyId || '').toLowerCase() === 'master' || String(role || '').toLowerCase() === 'master';
     const oldCompId = oldSub?.companyId ? String(oldSub.companyId) : '';
     const sameIdentity = !oldCompId || oldCompId === 'guest' || oldCompId.toLowerCase() === String(companyId || '').toLowerCase();
-    const preserveOld = (isGuestIncoming && oldCompId.toLowerCase() !== 'master') || sameIdentity;
+    const preserveOld = (isGuestIncoming && !Boolean(resetMaster)) || sameIdentity;
 
     const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
-    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (oldCompId && oldCompId !== 'guest' && oldCompId.toLowerCase() !== 'master' ? oldCompId : (companyId || "guest"));
+    const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (preserveOld && oldCompId && oldCompId !== 'guest' ? oldCompId : (companyId || "guest"));
     const isFinalMaster = String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming;
     const rawCandidatePlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
     const finalPlan = isFinalMaster ? 'master' : (String(rawCandidatePlan).toLowerCase() === 'master' ? 'free' : rawCandidatePlan);
@@ -3277,8 +3294,7 @@ async function startServer() {
             errDetails.includes('unregistered') ||
             errDetails.includes('notregistered') ||
             errDetails.includes('vapidpkhashmismatch') ||
-            errDetails.includes('baddevicetoken') ||
-            errDetails.includes('expired')
+            errDetails.includes('baddevicetoken')
           );
 
         if (isDead) {
