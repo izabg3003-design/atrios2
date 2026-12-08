@@ -14,7 +14,7 @@ import { PdfExportModal } from './components/PdfExportModal';
 import MonthlyPdfBackupCard from './components/MonthlyPdfBackupCard';
 import { generateBudgetPDF, generateServiceOrderPDF, normalizeForPdf } from './services/pdfExportService';
 import { requestFcmToken, onMessageListener } from './services/firebase';
-import { registerPushSubscription, triggerInAppPush, triggerPushNotificationSubmit, getDevicePushStatus, DevicePushStatus, syncPushLocale, persistSwDeviceLocale, resolveDeviceLocale, isUntranslatedLatinMatch } from './services/pushService';
+import { registerPushSubscription, triggerInAppPush, triggerPushNotificationSubmit, getDevicePushStatus, DevicePushStatus, syncPushLocale, persistSwDeviceLocale, resolveDeviceLocale, isUntranslatedLatinMatch, translateSystemNotificationPair } from './services/pushService';
 import { initAppUpdateListeners, purgeAllCachesAndRefreshServiceWorker } from './services/appUpdateService';
 import { translateChatMessageCached, normalizeChatLang } from './services/gemini';
 import { getSystemStrings } from './services/systemMessagesI18n';
@@ -405,13 +405,15 @@ const App: React.FC = () => {
   const isIosNonStandaloneBrowser = useMemo(() => {
     if (typeof window === 'undefined') return false;
     const ua = navigator.userAgent || '';
-    const isIos = /iPad|iPhone|iPod/.test(ua) && !(window as any).MSStream;
+    const isIos = (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) && !(window as any).MSStream;
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || Boolean((navigator as any).standalone);
     return isIos && !isStandalone && !('Notification' in window && 'PushManager' in window);
   }, []);
 
   const [devicePushStatus, setDevicePushStatus] = useState<DevicePushStatus | null>(null);
   const [isSyncingDevicePush, setIsSyncingDevicePush] = useState<boolean>(false);
+  const [userRealtimeNonce, setUserRealtimeNonce] = useState<number>(0);
+  const notifiedMsgIdsRef = useRef<Set<string>>(new Set());
 
   const [showNotificationPrompt, setShowNotificationPrompt] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -575,9 +577,14 @@ const App: React.FC = () => {
         } catch {}
         setShowNotificationPrompt(false);
       } else {
+        if (status.permission === 'granted' && !status.hasWebSubscription && !status.isIosNonStandalone) {
+          try {
+            localStorage.removeItem('atrios_push_prompt_permitted');
+          } catch {}
+        }
         const dismissedThisSession = sessionStorage.getItem('atrios_push_prompt_dismissed_session') === 'true';
         const alreadyPermitted = localStorage.getItem('atrios_push_prompt_permitted') === 'true';
-        if (!dismissedThisSession && !(alreadyPermitted && status.permission === 'granted')) {
+        if (!dismissedThisSession && !(alreadyPermitted && status.permission === 'granted' && status.hasWebSubscription)) {
           setShowNotificationPrompt(true);
         }
       }
@@ -587,7 +594,7 @@ const App: React.FC = () => {
   const handleRequestPushPermission = async () => {
     if (isIosNonStandaloneBrowser) {
       setShowNotificationPrompt(false);
-      window.dispatchEvent(new CustomEvent('open-install-pwa-modal'));
+      window.dispatchEvent(new CustomEvent('open-install-pwa-modal', { detail: { showGuide: true } }));
       return;
     }
 
@@ -634,11 +641,13 @@ const App: React.FC = () => {
         }
         await refreshDevicePushStatus();
 
-        if (res.webSuccess) {
-          try {
-            localStorage.setItem('atrios_push_prompt_permitted', 'true');
-            sessionStorage.removeItem('atrios_push_prompt_dismissed_session');
-          } catch {}
+        if (res.webSuccess || res.fcmSuccess) {
+          if (res.webSuccess) {
+            try {
+              localStorage.setItem('atrios_push_prompt_permitted', 'true');
+              sessionStorage.removeItem('atrios_push_prompt_dismissed_session');
+            } catch {}
+          }
           setShowNotificationPrompt(false);
           const locSys = getSystemStrings(locale);
           triggerPushNotificationSubmit(
@@ -647,7 +656,7 @@ const App: React.FC = () => {
             { alreadyLocalized: true }
           );
         } else if (res.error) {
-          console.warn('[PushSetup] Subscrição Web Push não concluída:', res.error);
+          console.warn('[PushSetup] Subscrição Web Push/FCM não concluída:', res.error);
           alert(getSystemStrings(locale).pushSubRegFailed(res.error));
         }
       } else {
@@ -957,265 +966,260 @@ const App: React.FC = () => {
     }
   }, [notificationPermission, view]);
 
-  // Subscrição Global Contínua para Notificações Push via Supabase Realtime (Todas as Telas)
+  // Subscrição Global Contínua para Notificações Push via Supabase Realtime (Todas as Telas com reconexão automática)
   useEffect(() => {
     currentUserRef.current = currentUser;
 
-    const pushChannel = supabase
-      .channel('global-push-notifications')
-      .on(
-        'broadcast',
-        { event: 'push' },
-        (payload) => {
-          console.log('[Supabase Realtime Push Broadcast Received]:', payload);
-          if (!payload || !payload.payload) return;
-          
-          const { title, body, targetAudience, data } = payload.payload;
+    let isDisposed = false;
+    let pushChannel: any = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-          const resolveRealtimeTexts = async (
-            rawTitle: string,
-            rawBody: string
-          ): Promise<{ displayTitle: string; displayBody: string; localized: boolean; activeLoc: string }> => {
-            const activeLoc = viewRef.current === 'master' ? (masterLocaleRef.current || 'pt-PT') : (localeRef.current || 'pt-PT');
-            const lowerLoc = activeLoc.toLowerCase();
-            if (data?.skipTranslation || lowerLoc.startsWith('pt')) {
-              return { displayTitle: rawTitle, displayBody: rawBody, localized: true, activeLoc };
-            }
+    const resolveRealtimeTexts = async (
+      rawTitle: string,
+      rawBody: string,
+      data: any
+    ): Promise<{ displayTitle: string; displayBody: string; localized: boolean; activeLoc: string }> => {
+      const activeLoc = viewRef.current === 'master' ? (masterLocaleRef.current || 'pt-PT') : (localeRef.current || 'pt-PT');
+      const lowerLoc = activeLoc.toLowerCase();
+      if (data?.skipTranslation || lowerLoc.startsWith('pt')) {
+        return { displayTitle: rawTitle, displayBody: rawBody, localized: true, activeLoc };
+      }
 
-            const shortLang = lowerLoc.split('-')[0];
-            let transMap: any = data?.translations;
-            if (typeof transMap === 'string') {
-              try { transMap = JSON.parse(transMap); } catch { transMap = null; }
-            }
-            const preTranslated = transMap?.[activeLoc] || transMap?.[shortLang] || transMap?.[lowerLoc];
-            if (
-              preTranslated &&
-              (preTranslated.title || preTranslated.body) &&
-              !isUntranslatedLatinMatch(preTranslated, rawTitle, rawBody, activeLoc)
-            ) {
-              return {
-                displayTitle: preTranslated.title || rawTitle,
-                displayBody: preTranslated.body || rawBody,
-                localized: true,
-                activeLoc
-              };
-            }
+      const shortLang = lowerLoc.split('-')[0];
+      let transMap: any = data?.translations;
+      if (typeof transMap === 'string') {
+        try { transMap = JSON.parse(transMap); } catch { transMap = null; }
+      }
+      const preTranslated = transMap?.[activeLoc] || transMap?.[shortLang] || transMap?.[lowerLoc];
+      if (
+        preTranslated &&
+        (preTranslated.title || preTranslated.body) &&
+        !isUntranslatedLatinMatch(preTranslated, rawTitle, rawBody, activeLoc)
+      ) {
+        return {
+          displayTitle: preTranslated.title || rawTitle,
+          displayBody: preTranslated.body || rawBody,
+          localized: true,
+          activeLoc
+        };
+      }
 
-            const srcLang = data?.sourceLang || 'pt';
-            if (srcLang !== 'auto' && String(srcLang).toLowerCase().startsWith(shortLang)) {
-              return { displayTitle: rawTitle, displayBody: rawBody, localized: true, activeLoc };
-            }
+      const srcLang = data?.sourceLang || 'pt';
+      if (srcLang !== 'auto' && String(srcLang).toLowerCase().startsWith(shortLang)) {
+        return { displayTitle: rawTitle, displayBody: rawBody, localized: true, activeLoc };
+      }
 
-            try {
-              const translateField = async (txt: string): Promise<{ text: string; ok: boolean }> => {
-                if (!txt || !txt.trim()) return { text: txt, ok: true };
-                for (let attempt = 0; attempt < 2; attempt++) {
-                  const controller = new AbortController();
-                  const timer = setTimeout(() => controller.abort(), 5000);
-                  try {
-                    const resp = await fetch('/api/translate', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        text: txt,
-                        sourceLang: srcLang,
-                        targetLang: shortLang,
-                        context: 'notification'
-                      }),
-                      signal: controller.signal
-                    });
-                    if (!resp.ok) {
-                      if (attempt === 0) continue;
-                      return { text: txt, ok: false };
-                    }
-                    const json = await resp.json();
-                    const translated = json?.translatedText?.trim() || '';
-                    const sameAsSource =
-                      !shortLang.startsWith('pt') &&
-                      /[a-zA-Z]{2,}/.test(txt) &&
-                      translated.toLowerCase() === txt.trim().toLowerCase();
-                    if (translated && json?.engine !== 'fallback' && !sameAsSource) {
-                      return { text: translated, ok: true };
-                    }
-                    if (attempt === 0) {
-                      await new Promise((r) => setTimeout(r, 200));
-                      continue;
-                    }
-                    return { text: translated || txt, ok: false };
-                  } catch {
-                    if (attempt === 0) {
-                      await new Promise((r) => setTimeout(r, 200));
-                      continue;
-                    }
-                    return { text: txt, ok: false };
-                  } finally {
-                    clearTimeout(timer);
-                  }
+      try {
+        const locPair = await translateSystemNotificationPair(rawTitle, rawBody, activeLoc, srcLang);
+        const wasLocalized = Boolean(
+          (!rawTitle || locPair.title !== rawTitle) ||
+          (!rawBody || locPair.body !== rawBody)
+        );
+        return {
+          displayTitle: locPair.title || rawTitle,
+          displayBody: locPair.body || rawBody,
+          localized: wasLocalized,
+          activeLoc
+        };
+      } catch {
+        return { displayTitle: rawTitle, displayBody: rawBody, localized: false, activeLoc };
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (isDisposed || reconnectTimer) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!isDisposed) {
+          connectPushChannel();
+        }
+      }, 2500);
+    };
+
+    const connectPushChannel = () => {
+      if (isDisposed) return;
+      if (pushChannel) {
+        try { supabase.removeChannel(pushChannel); } catch {}
+        pushChannel = null;
+      }
+
+      pushChannel = supabase
+        .channel('global-push-notifications')
+        .on(
+          'broadcast',
+          { event: 'push' },
+          (payload) => {
+            console.log('[Supabase Realtime Push Broadcast Received]:', payload);
+            if (!payload || !payload.payload) return;
+            
+            const { title, body, targetAudience, data } = payload.payload;
+
+            // Se for ordem de atualização forçada disparada pelo Master (OTA sem reinstalação)
+            if (data?.type === 'FORCE_UPDATE' || payload.payload?.type === 'FORCE_UPDATE') {
+              console.log('[AppUpdate] Comando de atualização remota forçada recebido via Realtime WebSocket!');
+              const newVer = data?.version || '';
+              const activeLoc = viewRef.current === 'master' ? masterLocaleRef.current : localeRef.current;
+              const locSys = getSystemStrings(activeLoc);
+              triggerPushNotificationSubmit(
+                locSys.otaUpdateAppliedTitle,
+                locSys.otaUpdateAppliedBody(newVer),
+                { alreadyLocalized: true, targetLocale: activeLoc }
+              );
+              purgeAllCachesAndRefreshServiceWorker().then(() => {
+                if (data?.updatedAt) {
+                  localStorage.setItem('atrios_applied_version_time', data.updatedAt);
                 }
-                return { text: txt, ok: false };
-              };
-
-              const [trTitle, trBody] = await Promise.race([
-                Promise.all([translateField(rawTitle), translateField(rawBody)]),
-                new Promise<[{ text: string; ok: boolean }, { text: string; ok: boolean }]>((resolve) =>
-                  setTimeout(() => resolve([{ text: rawTitle, ok: false }, { text: rawBody, ok: false }]), 9000)
-                )
-              ]);
-              return {
-                displayTitle: trTitle.text,
-                displayBody: trBody.text,
-                localized: Boolean(trTitle.ok && trBody.ok),
-                activeLoc
-              };
-            } catch {
-              return { displayTitle: rawTitle, displayBody: rawBody, localized: false, activeLoc };
+                setTimeout(() => {
+                  window.location.reload();
+                }, 1200);
+              });
+              return;
             }
-          };
 
-          // Se for ordem de atualização forçada disparada pelo Master (OTA sem reinstalação)
-          if (data?.type === 'FORCE_UPDATE' || payload.payload?.type === 'FORCE_UPDATE') {
-            console.log('[AppUpdate] Comando de atualização remota forçada recebido via Realtime WebSocket!');
-            const newVer = data?.version || '';
-            const activeLoc = viewRef.current === 'master' ? masterLocaleRef.current : localeRef.current;
-            const locSys = getSystemStrings(activeLoc);
-            triggerPushNotificationSubmit(
-              locSys.otaUpdateAppliedTitle,
-              locSys.otaUpdateAppliedBody(newVer),
-              { alreadyLocalized: true, targetLocale: activeLoc }
-            );
-            purgeAllCachesAndRefreshServiceWorker().then(() => {
-              if (data?.updatedAt) {
-                localStorage.setItem('atrios_applied_version_time', data.updatedAt);
-              }
-              setTimeout(() => {
-                window.location.reload();
-              }, 1200);
-            });
-            return;
-          }
+            const targetLower = String(targetAudience || 'all').toLowerCase().trim();
+            const msgType = String(data?.type || '').toLowerCase().trim();
+            const currentView = viewRef.current;
+            const isMasterView = currentView === 'master';
+            const isLandingView = currentView === 'landing';
+            const isAuthOrClientView =
+              currentView === 'forgot-password' ||
+              currentView === 'login' ||
+              currentView === 'signup' ||
+              currentView === 'client-portal';
 
-          const targetLower = String(targetAudience || 'all').toLowerCase().trim();
-          const msgType = String(data?.type || '').toLowerCase().trim();
-          const currentView = viewRef.current;
-          const isMasterView = currentView === 'master';
-          const isLandingView = currentView === 'landing';
-          const isAuthOrClientView =
-            currentView === 'forgot-password' ||
-            currentView === 'login' ||
-            currentView === 'signup' ||
-            currentView === 'client-portal';
+            const activeUser = currentUserRef.current;
+            let knownIdentity: any = null;
+            try {
+              const saved = localStorage.getItem('atrios_last_user_identity');
+              if (saved) knownIdentity = JSON.parse(saved);
+            } catch (e) {}
 
-          const activeUser = currentUserRef.current;
-          let knownIdentity: any = null;
-          try {
-            const saved = localStorage.getItem('atrios_last_user_identity');
-            if (saved) knownIdentity = JSON.parse(saved);
-          } catch (e) {}
+            const roleIdentity = activeUser || knownIdentity;
+            const roleId = String(roleIdentity?.id || '').toLowerCase().trim();
+            const roleEmail = String(roleIdentity?.email || '').toLowerCase().trim();
+            const rolePlan = String(roleIdentity?.plan || '').toLowerCase().trim();
 
-          const roleIdentity = activeUser || knownIdentity;
-          const roleId = String(roleIdentity?.id || '').toLowerCase().trim();
-          const roleEmail = String(roleIdentity?.email || '').toLowerCase().trim();
-          const rolePlan = String(roleIdentity?.plan || '').toLowerCase().trim();
-
-          const isMasterUser =
-            isMasterView ||
-            (activeUser
-              ? (
-                  roleId === 'master' || rolePlan === 'master' ||
-                  roleEmail.includes('izarellebraga') || roleEmail.includes('jeferson') ||
-                  roleEmail.includes('atriossoftware') || roleEmail.includes('atriosbuild') ||
-                  roleId === 'fse8ge362'
-                )
-              : (
-                  !isAuthOrClientView && (
+            const isMasterUser =
+              isMasterView ||
+              (activeUser
+                ? (
                     roleId === 'master' || rolePlan === 'master' ||
                     roleEmail.includes('izarellebraga') || roleEmail.includes('jeferson') ||
                     roleEmail.includes('atriossoftware') || roleEmail.includes('atriosbuild') ||
                     roleId === 'fse8ge362'
                   )
-                ));
+                : (
+                    !isAuthOrClientView && (
+                      roleId === 'master' || rolePlan === 'master' ||
+                      roleEmail.includes('izarellebraga') || roleEmail.includes('jeferson') ||
+                      roleEmail.includes('atriossoftware') || roleEmail.includes('atriosbuild') ||
+                      roleId === 'fse8ge362'
+                    )
+                  ));
 
-          const isPasswordResetMasterPush =
-            msgType === 'password_reset' ||
-            msgType === 'forgot-password' ||
-            msgType === 'forgot_password';
+            const isPasswordResetMasterPush =
+              msgType === 'password_reset' ||
+              msgType === 'forgot-password' ||
+              msgType === 'forgot_password';
 
-          let isMatch = false;
+            let isMatch = false;
 
-          if (isPasswordResetMasterPush || targetLower === 'master') {
-            isMatch = Boolean(isMasterUser);
-          } else if (targetLower === 'all' || targetLower === 'landing' || targetLower === 'guest') {
-            isMatch = true;
-          } else if (targetLower === 'free') {
-            isMatch = isLandingView
-              ? (!activeUser || activeUser.plan === PlanType.FREE || !activeUser.plan)
-              : Boolean(activeUser && (activeUser.plan === PlanType.FREE || !activeUser.plan));
-          } else if (targetLower === 'all_premium') {
-            isMatch = Boolean(activeUser && activeUser.plan !== PlanType.FREE);
-          } else if (targetLower === 'premium_monthly') {
-            isMatch = Boolean(activeUser && activeUser.plan === PlanType.PREMIUM_MONTHLY);
-          } else if (targetLower === 'premium_annual') {
-            isMatch = Boolean(activeUser && activeUser.plan === PlanType.PREMIUM_ANNUAL);
-          } else if (targetLower === 'users' || targetLower === 'companies') {
-            isMatch = !isMasterView && currentView !== 'client-portal';
-          } else if (targetLower === 'client' || targetLower === 'clients') {
-            isMatch = currentView === 'client-portal';
-          } else if (!isMasterView) {
-            // Alvo específico privado: apenas o utilizador autenticado correspondente ou cliente autenticado no portal
-            const dataCompId = String(data?.companyId || '').toLowerCase().trim();
-            const dataEmail = String(data?.email || '').toLowerCase().trim();
-            const dataPhone = String(data?.clientPhone || data?.phone || '').replace(/\D/g, '');
-            const targetDigits = targetLower.replace(/\D/g, '');
+            if (isPasswordResetMasterPush || targetLower === 'master') {
+              isMatch = Boolean(isMasterUser);
+            } else if (targetLower === 'all' || targetLower === 'landing' || targetLower === 'guest') {
+              isMatch = true;
+            } else if (targetLower === 'free') {
+              isMatch = isLandingView
+                ? (!activeUser || activeUser.plan === PlanType.FREE || !activeUser.plan)
+                : Boolean(activeUser && (activeUser.plan === PlanType.FREE || !activeUser.plan));
+            } else if (targetLower === 'all_premium') {
+              isMatch = Boolean(activeUser && activeUser.plan !== PlanType.FREE);
+            } else if (targetLower === 'premium_monthly') {
+              isMatch = Boolean(activeUser && activeUser.plan === PlanType.PREMIUM_MONTHLY);
+            } else if (targetLower === 'premium_annual') {
+              isMatch = Boolean(activeUser && activeUser.plan === PlanType.PREMIUM_ANNUAL);
+            } else if (targetLower === 'users' || targetLower === 'companies') {
+              isMatch = !isMasterView && currentView !== 'client-portal';
+            } else if (targetLower === 'client' || targetLower === 'clients') {
+              isMatch = currentView === 'client-portal';
+            } else if (!isMasterView) {
+              // Alvo específico privado: apenas o utilizador autenticado correspondente ou cliente autenticado no portal
+              const dataCompId = String(data?.companyId || '').toLowerCase().trim();
+              const dataEmail = String(data?.email || '').toLowerCase().trim();
+              const dataPhone = String(data?.clientPhone || data?.phone || '').replace(/\D/g, '');
+              const targetDigits = targetLower.replace(/\D/g, '');
 
-            if (currentView === 'client-portal') {
-              let clientPhone = '';
-              try {
-                clientPhone = (localStorage.getItem('atrios_client_session_phone') || '').replace(/\D/g, '');
-              } catch (e) {}
-              if (clientPhone.length >= 6) {
-                isMatch =
-                  (targetDigits.length >= 6 && (clientPhone === targetDigits || clientPhone.endsWith(targetDigits) || targetDigits.endsWith(clientPhone))) ||
-                  (dataPhone.length >= 6 && (clientPhone === dataPhone || clientPhone.endsWith(dataPhone) || dataPhone.endsWith(clientPhone)));
-              }
-            } else if (activeUser) {
-              const activeId = String(activeUser.id || '').toLowerCase().trim();
-              const activeEmail = String(activeUser.email || '').toLowerCase().trim();
-              const activePhone = String(activeUser.phone || activeUser.contactPhone || '').replace(/\D/g, '');
+              if (currentView === 'client-portal') {
+                let clientPhone = '';
+                try {
+                  clientPhone = (localStorage.getItem('atrios_client_session_phone') || '').replace(/\D/g, '');
+                } catch (e) {}
+                if (clientPhone.length >= 6) {
+                  isMatch =
+                    (targetDigits.length >= 6 && (clientPhone === targetDigits || clientPhone.endsWith(targetDigits) || targetDigits.endsWith(clientPhone))) ||
+                    (dataPhone.length >= 6 && (clientPhone === dataPhone || clientPhone.endsWith(dataPhone) || dataPhone.endsWith(clientPhone)));
+                }
+              } else if (activeUser) {
+                const activeId = String(activeUser.id || '').toLowerCase().trim();
+                const activeEmail = String(activeUser.email || '').toLowerCase().trim();
+                const activePhone = String(activeUser.phone || activeUser.contactPhone || '').replace(/\D/g, '');
 
-              if (activeId && activeId !== 'guest' && (activeId === targetLower || (dataCompId && activeId === dataCompId))) {
-                isMatch = true;
-              } else if (activeEmail && (activeEmail === targetLower || (dataEmail && activeEmail === dataEmail))) {
-                isMatch = true;
-              } else if (
-                activePhone.length >= 6 &&
-                ((targetDigits.length >= 6 && (activePhone === targetDigits || activePhone.endsWith(targetDigits) || targetDigits.endsWith(activePhone))) ||
-                  (dataPhone.length >= 6 && (activePhone === dataPhone || activePhone.endsWith(dataPhone) || dataPhone.endsWith(activePhone))))
-              ) {
-                isMatch = true;
+                if (activeId && activeId !== 'guest' && (activeId === targetLower || (dataCompId && activeId === dataCompId))) {
+                  isMatch = true;
+                } else if (activeEmail && (activeEmail === targetLower || (dataEmail && activeEmail === dataEmail))) {
+                  isMatch = true;
+                } else if (
+                  activePhone.length >= 6 &&
+                  ((targetDigits.length >= 6 && (activePhone === targetDigits || activePhone.endsWith(targetDigits) || targetDigits.endsWith(activePhone))) ||
+                    (dataPhone.length >= 6 && (activePhone === dataPhone || activePhone.endsWith(dataPhone) || dataPhone.endsWith(activePhone))))
+                ) {
+                  isMatch = true;
+                }
               }
             }
+              
+            if (isMatch) {
+              void (async () => {
+                const { displayTitle, displayBody, localized, activeLoc } = await resolveRealtimeTexts(title, body, data);
+                console.log('[Push Match] Exibindo notificação:', displayTitle, displayBody);
+                triggerPushNotificationSubmit(displayTitle, displayBody, {
+                  ...(payload.payload?.data || {}),
+                  targetLocale: activeLoc,
+                  alreadyLocalized: localized,
+                  ...(isMasterView ? { inAppOnly: targetLower !== 'master' } : {})
+                });
+              })();
+            }
           }
-            
-          if (isMatch) {
-            void (async () => {
-              const { displayTitle, displayBody, localized, activeLoc } = await resolveRealtimeTexts(title, body);
-              console.log('[Push Match] Exibindo notificação:', displayTitle, displayBody);
-              triggerPushNotificationSubmit(displayTitle, displayBody, {
-                ...(payload.payload?.data || {}),
-                targetLocale: activeLoc,
-                alreadyLocalized: localized,
-                ...(isMasterView ? { inAppOnly: targetLower !== 'master' } : {})
-              });
-            })();
+        )
+        .subscribe((status) => {
+          console.log('[App PushChannel Realtime Status]:', status);
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            scheduleReconnect();
           }
-        }
-      )
-      .subscribe((status) => {
-        console.log('[App PushChannel Realtime Status]:', status);
-      });
+        });
+    };
+
+    connectPushChannel();
+
+    const checkAndRecoverChannel = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (!pushChannel || pushChannel.state !== 'joined') {
+        scheduleReconnect();
+      }
+    };
+
+    window.addEventListener('online', checkAndRecoverChannel);
+    document.addEventListener('visibilitychange', checkAndRecoverChannel);
 
     return () => {
-      supabase.removeChannel(pushChannel);
+      isDisposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      window.removeEventListener('online', checkAndRecoverChannel);
+      document.removeEventListener('visibilitychange', checkAndRecoverChannel);
+      if (pushChannel) {
+        try { supabase.removeChannel(pushChannel); } catch {}
+      }
     };
   }, []); // Mantém canal permanente conectado por toda a sessão
 
@@ -1350,18 +1354,36 @@ const App: React.FC = () => {
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState && document.visibilityState !== 'visible') return;
       const now = Date.now();
-      if (now - lastVisibilitySync < 30000) return;
+      const cooldownMs = devicePushStatus?.hasWebSubscription ? 30000 : 10000;
+      if (now - lastVisibilitySync < cooldownMs) return;
       lastVisibilitySync = now;
       syncDeviceSubscriptions();
     };
 
+    const handleImmediatePushSync = () => {
+      lastVisibilitySync = Date.now();
+      syncDeviceSubscriptions();
+    };
+
+    const handleInstallPwaClosed = () => {
+      void refreshDevicePushStatus();
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('online', handleImmediatePushSync);
+    window.addEventListener('atrios_sw_activated', handleImmediatePushSync);
+    window.addEventListener('atrios_push_permission_updated', handleImmediatePushSync);
+    window.addEventListener('atrios_install_pwa_closed', handleInstallPwaClosed);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleImmediatePushSync);
+      window.removeEventListener('atrios_sw_activated', handleImmediatePushSync);
+      window.removeEventListener('atrios_push_permission_updated', handleImmediatePushSync);
+      window.removeEventListener('atrios_install_pwa_closed', handleInstallPwaClosed);
     };
-  }, [fcmToken, currentUser?.id, currentUser?.plan, currentUser?.email, view, notificationPermission, locale, masterLocale]);
+  }, [fcmToken, currentUser?.id, currentUser?.plan, currentUser?.email, view, notificationPermission, locale, masterLocale, devicePushStatus?.hasWebSubscription]);
 
   // Heartbeat para atualizar o status online do utilizador no servidor, Supabase Presence e LocalStorage
   useEffect(() => {
@@ -1799,6 +1821,14 @@ const App: React.FC = () => {
   useEffect(() => {
     if (currentUser && view === 'app') {
       currentUserRef.current = currentUser;
+      let realtimeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+      const scheduleUserRealtimeReconnect = () => {
+        if (realtimeReconnectTimer) return;
+        realtimeReconnectTimer = setTimeout(() => {
+          realtimeReconnectTimer = null;
+          setUserRealtimeNonce((n) => n + 1);
+        }, 2500);
+      };
 
       // Subscrição para Produtos (Store Products)
       const productsChannel = supabase
@@ -1937,7 +1967,11 @@ const App: React.FC = () => {
             }
           }
         )
-        .subscribe();
+        .subscribe((status) => {
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            scheduleUserRealtimeReconnect();
+          }
+        });
 
       // Sincronização de Solicitações de Orçamentos de 10 em 10 minutos (para economizar gás do banco de dados)
       const fetchBudgetsThrottled = async () => {
@@ -2035,6 +2069,9 @@ const App: React.FC = () => {
         )
         .subscribe((status) => {
           console.log(`Orders subscription status for ${currentUser.id}:`, status);
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            scheduleUserRealtimeReconnect();
+          }
         });
 
       // Subscrição para novas mensagens do Master
@@ -2072,6 +2109,7 @@ const App: React.FC = () => {
                 changed = true;
                 
                 if (newMessage.senderRole === 'master' && !newMessage.read && payload.eventType === 'INSERT') {
+                  notifiedMsgIdsRef.current.add(String(newMessage.id));
                   setShowNewMessageAlert(true);
                   setTimeout(() => setShowNewMessageAlert(false), 8000);
                   void (async () => {
@@ -2085,7 +2123,10 @@ const App: React.FC = () => {
                         alertBody = await translateChatMessageCached(newMessage.id, newMessage.content, activeLoc, 'auto').catch(() => newMessage.content);
                       }
                     }
-                    triggerPushNotificationSubmit(activeTitle, alertBody, { alreadyLocalized: true });
+                    triggerPushNotificationSubmit(activeTitle, alertBody, {
+                      alreadyLocalized: true,
+                      tag: `chat-msg-${newMessage.id}`
+                    });
                   })();
                 }
               } else {
@@ -2124,6 +2165,9 @@ const App: React.FC = () => {
         )
         .subscribe((status) => {
           console.log(`Messages subscription status for ${currentUser.id}:`, status);
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            scheduleUserRealtimeReconnect();
+          }
         });
 
 
@@ -2243,11 +2287,44 @@ const App: React.FC = () => {
             }
 
             if (mappedCloud.length !== userLocalMsgs.length || changed) {
+              const newlyArrivedMasterMsgs = mappedCloud.filter((cm) => {
+                const msgId = String(cm.id || '');
+                if (!msgId || notifiedMsgIdsRef.current.has(msgId)) return false;
+                if (userLocalMsgs.some(lm => String(lm.id) === msgId)) return false;
+                if (cm.senderRole !== 'master' || cm.read) return false;
+                const msgTs = cm.timestamp ? new Date(cm.timestamp).getTime() : 0;
+                return !msgTs || (Date.now() - msgTs < 5 * 60 * 1000);
+              });
+
               const updatedAll = [...otherMsgs, ...mergedUserMsgs];
               safeSetItem('atrios_messages', JSON.stringify(updatedAll));
               setMessages(mergedUserMsgs);
               const unread = mergedUserMsgs.filter(m => m.senderRole === 'master' && !m.read);
               setUnreadCount(unread.length);
+
+              if (newlyArrivedMasterMsgs.length > 0) {
+                setShowNewMessageAlert(true);
+                setTimeout(() => setShowNewMessageAlert(false), 8000);
+                newlyArrivedMasterMsgs.forEach((cm) => {
+                  notifiedMsgIdsRef.current.add(String(cm.id));
+                  void (async () => {
+                    const activeLoc = localeRef.current || 'pt-PT';
+                    const activeTitle = (translations[activeLoc]?.notifyNewMessageTitle || 'Nova Mensagem do Suporte') + ' 💬';
+                    let alertBody = cm.content;
+                    if (normalizeChatLang(activeLoc) !== 'pt') {
+                      if (cm.translatedContent && cm.translatedContent !== cm.content) {
+                        alertBody = cm.translatedContent;
+                      } else {
+                        alertBody = await translateChatMessageCached(cm.id, cm.content, activeLoc, 'auto').catch(() => cm.content);
+                      }
+                    }
+                    triggerPushNotificationSubmit(activeTitle, alertBody, {
+                      alreadyLocalized: true,
+                      tag: `chat-msg-${cm.id}`
+                    });
+                  })();
+                });
+              }
             }
           }
         } catch (e) {
@@ -2263,18 +2340,34 @@ const App: React.FC = () => {
           setUnreadCount(unread.length);
         }
       };
+      const handleChannelRecovery = () => {
+        if (document.visibilityState && document.visibilityState !== 'visible') return;
+        if (
+          companyChannel.state !== 'joined' ||
+          ordersChannel.state !== 'joined' ||
+          msgChannel.state !== 'joined'
+        ) {
+          scheduleUserRealtimeReconnect();
+        }
+      };
       window.addEventListener('storage', handleStorageChange);
+      window.addEventListener('online', handleChannelRecovery);
+      document.addEventListener('visibilitychange', handleChannelRecovery);
 
       return () => {
+        if (realtimeReconnectTimer) clearTimeout(realtimeReconnectTimer);
+        supabase.removeChannel(productsChannel);
         supabase.removeChannel(companyChannel);
         clearInterval(budgetSyncInterval);
         supabase.removeChannel(ordersChannel);
         supabase.removeChannel(msgChannel);
         window.removeEventListener('storage', handleStorageChange);
+        window.removeEventListener('online', handleChannelRecovery);
+        document.removeEventListener('visibilitychange', handleChannelRecovery);
         clearInterval(fallback);
       };
     }
-  }, [view, currentUser?.id]);
+  }, [view, currentUser?.id, userRealtimeNonce]);
 
   useEffect(() => {
     if (view === 'app' && !currentUser) {

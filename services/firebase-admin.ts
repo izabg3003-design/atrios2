@@ -140,48 +140,54 @@ export const sendFcmNotification = async (
     // Data-only payload for WebPush ensures Service Worker (`firebase-messaging-sw.js`) always resolves
     // the device's chosen locale (via `translations` map or `/api/translate`) and deduplicates cleanly
     // before displaying the OS notification when the app is closed/in background.
-    const multicastPromise = messagingInstance.sendEachForMulticast({
-      tokens,
-      data: sanitizedData,
-      android: {
-        priority: 'high',
-        data: sanitizedData
-      },
-      webpush: {
-        headers: {
-          Urgency: 'high',
-          TTL: '86400',
+    const chunkSize = 400;
+    let totalResponses = 0;
+    let invalidCredCount = 0;
+
+    for (let offset = 0; offset < tokens.length; offset += chunkSize) {
+      const tokenBatch = tokens.slice(offset, offset + chunkSize);
+      const multicastPromise = messagingInstance.sendEachForMulticast({
+        tokens: tokenBatch,
+        data: sanitizedData,
+        android: {
+          priority: 'high',
+          data: sanitizedData
+        },
+        webpush: {
+          headers: {
+            Urgency: 'high',
+            TTL: '86400',
+          }
         }
-      }
-    });
+      });
 
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('FCM sendEachForMulticast timeout after 10000ms')), 10000)
-    );
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('FCM sendEachForMulticast timeout after 10000ms')), 10000)
+      );
 
-    const response = await Promise.race([multicastPromise, timeoutPromise]);
+      const response = await Promise.race([multicastPromise, timeoutPromise]);
+      successCount += response.successCount;
+      failureCount += response.failureCount;
 
-    successCount = response.successCount;
-    failureCount = response.failureCount;
+      response.responses.forEach((resp, idx) => {
+        totalResponses++;
+        if (!resp.success) {
+          const error = resp.error;
+          if (error?.code === 'app/invalid-credential' || error?.message?.includes('invalid_grant')) {
+            invalidCredCount++;
+          } else if (error && (
+            error.code === 'messaging/invalid-registration-token' ||
+            error.code === 'messaging/registration-token-not-registered'
+          )) {
+            tokensToRemove.push(tokenBatch[idx]);
+          }
+        }
+      });
+    }
 
     console.log(`[FCM Admin] Resultados de Envio: ${successCount} sucessos, ${failureCount} falhas.`);
 
-    let invalidCredCount = 0;
-    response.responses.forEach((resp, idx) => {
-      if (!resp.success) {
-        const error = resp.error;
-        if (error?.code === 'app/invalid-credential' || error?.message?.includes('invalid_grant')) {
-          invalidCredCount++;
-        } else if (error && (
-          error.code === 'messaging/invalid-registration-token' ||
-          error.code === 'messaging/registration-token-not-registered'
-        )) {
-          tokensToRemove.push(tokens[idx]);
-        }
-      }
-    });
-
-    if (invalidCredCount === response.responses.length && invalidCredCount > 0) {
+    if (invalidCredCount === totalResponses && invalidCredCount > 0) {
       fcmCredentialsBroken = true;
       console.warn('[FCM Admin] Credenciais de conta de serviço FCM inválidas/revogadas. A usar Web Push VAPID diretamente.');
     }

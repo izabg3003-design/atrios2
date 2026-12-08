@@ -922,18 +922,37 @@ async function fetchSubscriptionsFromSupabase(forceRefresh = false): Promise<{ w
 
 // Persistent server-side Supabase Realtime channel for instant push broadcasts
 let serverPushChannel: any = null;
+let serverPushChannelSubscribed = false;
+let serverPushReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 function setupServerPushChannel() {
+  if (serverPushReconnectTimer) {
+    clearTimeout(serverPushReconnectTimer);
+    serverPushReconnectTimer = null;
+  }
   try {
+    if (serverPushChannel) {
+      try { supabase.removeChannel(serverPushChannel); } catch {}
+      serverPushChannel = null;
+      serverPushChannelSubscribed = false;
+    }
     serverPushChannel = supabase.channel('global-push-notifications');
     serverPushChannel.subscribe((status: string) => {
       if (status === 'SUBSCRIBED') {
+        serverPushChannelSubscribed = true;
         console.log('[Server Push Realtime] Subscribed & ready for instant zero-latency broadcast');
-      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
-        console.warn('[Server Push Realtime] Channel lost, reconnecting in 2s...');
-        setTimeout(setupServerPushChannel, 2000);
+      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        serverPushChannelSubscribed = false;
+        console.warn(`[Server Push Realtime] Channel ${status}, reconnecting in 2s...`);
+        if (!serverPushReconnectTimer) {
+          serverPushReconnectTimer = setTimeout(() => {
+            serverPushReconnectTimer = null;
+            setupServerPushChannel();
+          }, 2000);
+        }
       }
     });
   } catch (e) {
+    serverPushChannelSubscribed = false;
     console.warn('[Server Push Realtime] Setup error:', e);
   }
 }
@@ -963,13 +982,16 @@ function broadcastRealtimePush(title: string, body: string, targetAudience: stri
   };
 
   try {
-    if (serverPushChannel) {
+    if (serverPushChannel && serverPushChannelSubscribed) {
       serverPushChannel.send({
         type: 'broadcast',
         event: 'push',
         payload
       }).catch((e: any) => console.warn('[Supabase Realtime Push Error]', e?.message || e));
     } else {
+      if (!serverPushChannel) {
+        setupServerPushChannel();
+      }
       const ch = supabase.channel('global-push-notifications');
       ch.send({
         type: 'broadcast',
@@ -2386,7 +2408,14 @@ async function startServer() {
 
     const existingIndex = subscriptions.findIndex(sub => sub?.subscription?.endpoint === subscription.endpoint);
     const oldSubDisk = existingIndex > -1 ? subscriptions[existingIndex] : null;
-    const oldSubCloud = knownSubs.find(sub => sub?.subscription?.endpoint === subscription.endpoint) || null;
+    let oldSubCloud = knownSubs.find(sub => sub?.subscription?.endpoint === subscription.endpoint) || null;
+    if (!oldSubDisk && !oldSubCloud) {
+      const refreshed = await Promise.race([
+        fetchSubscriptionsFromSupabase(true),
+        new Promise<{ web: any[]; fcm: any[] }>((resolve) => setTimeout(() => resolve({ web: knownSubs, fcm: [] }), 1500))
+      ]);
+      oldSubCloud = refreshed.web.find(sub => sub?.subscription?.endpoint === subscription.endpoint) || null;
+    }
     const oldSub = (oldSubDisk || oldSubCloud) ? mergeSubRecord(oldSubDisk, oldSubCloud) : null;
 
     // Preservar dados de utilizador registado apenas quando estiver na landing ('guest') ou for a mesma empresa/conta
@@ -2545,7 +2574,18 @@ async function startServer() {
 
     const existingIndex = subscriptions.findIndex(sub => sub?.token === token);
     const oldSubDisk = existingIndex > -1 ? subscriptions[existingIndex] : null;
-    const oldSubCloud = knownFcm.find(sub => sub?.token === token) || samePrefixOld || null;
+    let oldSubCloud = knownFcm.find(sub => sub?.token === token) || samePrefixOld || null;
+    if (!oldSubDisk && !oldSubCloud) {
+      const refreshed = await Promise.race([
+        fetchSubscriptionsFromSupabase(true),
+        new Promise<{ web: any[]; fcm: any[] }>((resolve) => setTimeout(() => resolve({ web: [], fcm: knownFcm }), 1500))
+      ]);
+      knownFcm = refreshed.fcm.length ? refreshed.fcm : knownFcm;
+      const refreshedSamePrefix = knownFcm
+        .filter((sub) => sub?.token && sub.token !== token && devicePrefix && getFcmDevicePrefix(sub.token) === devicePrefix)
+        .sort((a, b) => getSubRecordTime(b) - getSubRecordTime(a))[0] || null;
+      oldSubCloud = knownFcm.find(sub => sub?.token === token) || refreshedSamePrefix || null;
+    }
     const oldSub = (oldSubDisk || oldSubCloud) ? mergeSubRecord(oldSubDisk, oldSubCloud) : null;
 
     // Preservar dados de utilizador registado apenas quando estiver na landing ('guest') ou for a mesma empresa/conta
@@ -3227,19 +3267,18 @@ async function startServer() {
         successCount++;
       } catch (err: any) {
         const bodyText = typeof err?.body === 'string' ? err.body.slice(0, 160) : '';
-        const isDead = 
-          err.statusCode === 410 || 
-          err.statusCode === 404 || 
-          err.statusCode === 400 || 
-          err.statusCode === 401 || 
-          err.statusCode === 403 ||
-          (err.message && (
-            err.message.includes('unexpected response code') ||
-            err.message.includes('expired') ||
-            err.message.includes('unregistered') ||
-            err.message.includes('NotRegistered') ||
-            err.message.includes('invalid')
-          ));
+        const errDetails = `${err?.message || ''} ${bodyText}`.toLowerCase();
+        const isTimeout = errDetails.includes('timeout');
+        const isDead =
+          !isTimeout && (
+            err?.statusCode === 410 ||
+            err?.statusCode === 404 ||
+            errDetails.includes('unregistered') ||
+            errDetails.includes('notregistered') ||
+            errDetails.includes('vapidpkhashmismatch') ||
+            errDetails.includes('baddevicetoken') ||
+            errDetails.includes('expired')
+          );
 
         if (isDead) {
           console.warn(`[PWA Push Cleanup] Subscrição Web Push expirada/inválida detetada (status ${err?.statusCode || 'N/A'} ${bodyText}) -> ${sub.subscription?.endpoint?.substring(0, 45)}...`);

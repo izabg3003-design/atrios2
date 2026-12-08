@@ -9,6 +9,7 @@ import {
   getCachedChatTranslation,
   normalizeChatLang
 } from '../services/gemini';
+import { registerPushSubscription } from '../services/pushService';
 
 interface SupportChatProps {
   company: Company;
@@ -106,17 +107,42 @@ const SupportChat: React.FC<SupportChatProps> = ({ company, locale, messages, on
     const res = await Notification.requestPermission();
     setNotifyPermission(res);
     if (res === 'granted') {
+      try {
+        window.dispatchEvent(new Event('atrios_push_permission_updated'));
+      } catch {}
+      registerPushSubscription({
+        companyId: company.id,
+        plan: company.plan || 'free',
+        email: company.email || '',
+        role: company.role || 'user',
+        phone: company.phone || company.contactPhone || '',
+        name: company.name || company.companyName || '',
+        companyName: company.companyName || company.name || '',
+        locale,
+        explicitLocaleChange: false
+      }).catch(() => {});
       const options = {
         body: chatNotify.enabledBody,
-        icon: '/favicon.svg',
-        badge: '/favicon.svg',
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
         vibrate: [250, 150, 250]
       };
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.ready.then(reg => reg.showNotification(chatNotify.enabledTitle, options));
-      } else {
+      try {
+        if ('serviceWorker' in navigator) {
+          const reg =
+            (await navigator.serviceWorker.getRegistration('/')) ||
+            (await navigator.serviceWorker.getRegistration()) ||
+            (await Promise.race([
+              navigator.serviceWorker.ready.catch(() => null),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))
+            ]));
+          if (reg?.active) {
+            await reg.showNotification(chatNotify.enabledTitle, options);
+            return;
+          }
+        }
         new Notification(chatNotify.enabledTitle, options);
-      }
+      } catch {}
     }
   };
 

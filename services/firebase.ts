@@ -42,22 +42,38 @@ export const requestFcmToken = async (): Promise<string | null> => {
       return null;
     }
 
-    const permission = await Notification.requestPermission();
+    let permission: NotificationPermission = Notification.permission;
+    if (permission === 'default') {
+      permission = await Notification.requestPermission();
+    }
     if (permission !== 'granted') {
       console.warn('Permissão para notificações negada pelo utilizador.');
       return null;
     }
 
-    // Registrar e aguardar o Service Worker estar pronto
+    // Registrar e aguardar o Service Worker estar pronto com timeout defensivo
     let registration: ServiceWorkerRegistration | undefined;
     try {
       registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' });
       registration.update().catch(() => {});
-      if ('ready' in navigator.serviceWorker) {
-        registration = await navigator.serviceWorker.ready;
+      if (registration.waiting) {
+        try { registration.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch {}
+      }
+      if (!registration.active && 'ready' in navigator.serviceWorker) {
+        const readyReg = await Promise.race<ServiceWorkerRegistration | undefined>([
+          navigator.serviceWorker.ready.catch(() => undefined),
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 7000))
+        ]);
+        if (readyReg?.active) {
+          registration = readyReg;
+        }
       }
     } catch (swErr) {
       console.warn('[FCM SW] Aviso ao registrar Service Worker:', swErr);
+    }
+
+    if (!registration?.active) {
+      return localStorage.getItem('atrios_fcm_token') || null;
     }
 
     // Preparar opções de subscrição FCM com VAPID Key alinhada com o servidor WebPush

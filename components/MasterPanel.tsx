@@ -281,12 +281,15 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     const perm = await Notification.requestPermission();
     setPushPermission(perm);
     if (perm === 'granted') {
+      try {
+        window.dispatchEvent(new Event('atrios_push_permission_updated'));
+      } catch {}
       triggerPushNotificationSubmit(
         "Átrios App",
         "Perfeito! Notificações com o logo oficial da Átrios ativadas com sucesso. 🎉",
         { targetLocale: localeRef.current, sourceLang: 'pt' }
       );
-      registerMasterPushSubscription(localeRef.current);
+      await registerMasterPushSubscription(localeRef.current);
     } else if (perm === 'denied') {
       alert('As notificações foram negadas. Se desejar receber avisos de cadastro, por favor ative-as nas definições de segurança do seu telemóvel ou navegador.');
     }

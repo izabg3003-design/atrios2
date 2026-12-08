@@ -45,6 +45,7 @@ let registerInFlight: Promise<{
   fcmSuccess: boolean;
   subscription?: PushSubscription | null;
   fcmToken?: string | null;
+  error?: string;
 }> | null = null;
 
 function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -122,6 +123,38 @@ export async function getDevicePushStatus(): Promise<DevicePushStatus> {
   };
 }
 
+export const VAPID_PUBLIC_KEY_FALLBACK =
+  'BDbP6H-i86jr1AR9GpbUJ6oNxH69LPQE5cntwWdI7Ez01T_isAPCAIyfFirzco3MLpTr9G1EWf-4z8-qqhzvMQU';
+
+async function waitForWorkerActivated(worker: ServiceWorker | null | undefined, timeoutMs = 8000): Promise<boolean> {
+  if (!worker) return false;
+  if (worker.state === 'activated') return true;
+  if (worker.state === 'redundant') return false;
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { worker.removeEventListener('statechange', onChange); } catch {}
+      resolve(ok);
+    };
+    const onChange = () => {
+      if (worker.state === 'activated') finish(true);
+      else if (worker.state === 'redundant') finish(false);
+    };
+    const timer = setTimeout(() => finish(worker.state === 'activated'), timeoutMs);
+    try {
+      worker.addEventListener('statechange', onChange);
+      if (worker.state === 'installed') {
+        try { worker.postMessage({ type: 'SKIP_WAITING' }); } catch {}
+      }
+    } catch {
+      finish(false);
+    }
+  });
+}
+
 async function resolveActiveServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   const registered = await navigator.serviceWorker
@@ -139,19 +172,78 @@ async function resolveActiveServiceWorker(): Promise<ServiceWorkerRegistration |
     if (registered.active) {
       return registered;
     }
+
+    const pendingWorker = registered.waiting || registered.installing;
+    if (pendingWorker) {
+      // Garantir que quando este worker ativar futuramente, a app re-sincronize imediatamente a subscrição
+      try {
+        pendingWorker.addEventListener('statechange', () => {
+          if (pendingWorker.state === 'installed') {
+            try { pendingWorker.postMessage({ type: 'SKIP_WAITING' }); } catch {}
+          } else if (pendingWorker.state === 'activated' && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('atrios_sw_activated'));
+          }
+        });
+      } catch {}
+    }
   }
 
   const readyOrTimeout = await Promise.race<ServiceWorkerRegistration | null>([
     navigator.serviceWorker.ready.catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000))
+    registered ? waitForWorkerActivated(registered.waiting || registered.installing, 9000).then((ok) => (ok ? registered : null)) : Promise.resolve(null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 9500))
   ]);
 
   if (readyOrTimeout?.active) {
     return readyOrTimeout;
   }
 
-  const fallbackReg = (await navigator.serviceWorker.getRegistration('/').catch(() => null)) || registered;
-  return fallbackReg || null;
+  const currentReg = (await navigator.serviceWorker.getRegistration('/').catch(() => null))
+    || (await navigator.serviceWorker.getRegistration().catch(() => null))
+    || registered;
+
+  if (currentReg?.active) {
+    return currentReg;
+  }
+
+  if (currentReg && (currentReg.waiting || currentReg.installing)) {
+    const activated = await waitForWorkerActivated(currentReg.waiting || currentReg.installing, 4000);
+    if (activated && currentReg.active) {
+      return currentReg;
+    }
+  }
+
+  return null;
+}
+
+async function postPushJsonWithRetry(url: string, bodyPayload: unknown): Promise<{ ok: boolean; status: number; redirected: boolean }> {
+  let lastStatus = 0;
+  let lastRedirected = false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload)
+      });
+      lastStatus = res.status;
+      lastRedirected = Boolean(res.redirected);
+      const ctype = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && !res.redirected && ctype.includes('application/json')) {
+        return { ok: true, status: res.status, redirected: false };
+      }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+  }
+  return { ok: false, status: lastStatus, redirected: lastRedirected };
 }
 
 /**
@@ -187,86 +279,105 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
       if (Notification.permission === 'granted') {
         try {
           const reg = await resolveActiveServiceWorker();
-          if (!reg) {
-            lastPushRegistrationError = lastPushRegistrationError || 'Service Worker não ficou ativo neste navegador.';
-            return { webSuccess, fcmSuccess, error: lastPushRegistrationError };
-          }
+          if (!reg || !reg.active) {
+            lastPushRegistrationError = lastPushRegistrationError || 'Service Worker ainda a ativar neste navegador.';
+          } else {
+            subscription = await reg.pushManager.getSubscription().catch(() => null);
 
-          subscription = await reg.pushManager.getSubscription();
-
-          const fetchPublicKey = async (): Promise<string | null> => {
-            for (let attempt = 0; attempt < 2; attempt++) {
-              try {
-                const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
-                if (keyRes.ok) {
-                  const data = await keyRes.json();
-                  if (data?.publicKey) return String(data.publicKey);
+            const fetchPublicKey = async (): Promise<string> => {
+              for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                  const keyRes = await fetch('/api/push/public-key', {
+                    cache: 'no-store',
+                    credentials: 'same-origin'
+                  });
+                  const ctype = (keyRes.headers.get('content-type') || '').toLowerCase();
+                  if (keyRes.ok && !keyRes.redirected && ctype.includes('application/json')) {
+                    const data = await keyRes.json();
+                    if (data?.publicKey) return String(data.publicKey).trim();
+                  }
+                } catch {
+                  // Retry once on transient network hiccup
                 }
-              } catch {
-                // Retry once on transient network hiccup
               }
-            }
-            return null;
-          };
-
-          const serverPublicKey = await fetchPublicKey();
-          const convertedKey = serverPublicKey ? urlBase64ToUint8Array(serverPublicKey) : null;
-          const lastSyncedVapidKey = (() => {
-            try { return localStorage.getItem('atrios_vapid_pub_synced') || ''; } catch { return ''; }
-          })();
-
-          if (subscription && convertedKey && serverPublicKey) {
-            const existingKey = subscription.options?.applicationServerKey;
-            const hasKeyMismatch = existingKey && !uint8ArraysEqual(new Uint8Array(existingKey), convertedKey);
-            const missingKeyOnOldSub = !existingKey && lastSyncedVapidKey !== serverPublicKey;
-            if (hasKeyMismatch || missingKeyOnOldSub) {
-              console.warn('[PushService] Subscrição Web Push antiga/divergente detetada. A renovar subscrição...');
-              await subscription.unsubscribe().catch(() => {});
-              subscription = null;
-            }
-          }
-
-          if (!subscription && convertedKey) {
-            try {
-              subscription = await reg.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: convertedKey
-              });
-            } catch (subErr: any) {
-              lastPushRegistrationError = `PushManager subscribe: ${subErr?.message || subErr}`;
-              console.warn('[PushService] Web Push subscribe failed:', subErr?.message || subErr);
-            }
-          }
-
-          if (subscription) {
-            const payload = {
-              subscription,
-              companyId: metadata.companyId || 'guest',
-              plan: metadata.plan || 'free',
-              email: metadata.email || '',
-              role: metadata.role || (metadata.companyId === 'master' ? 'master' : 'user'),
-              phone: metadata.phone || '',
-              name: metadata.name || metadata.companyName || '',
-              locale: resolveDeviceLocale(metadata.locale),
-              explicitLocaleChange: Boolean(metadata.explicitLocaleChange)
+              return VAPID_PUBLIC_KEY_FALLBACK;
             };
 
-            const res = await fetch('/api/push/subscribe', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload)
-            });
+            const serverPublicKey = await fetchPublicKey();
+            const convertedKey = serverPublicKey ? urlBase64ToUint8Array(serverPublicKey) : null;
+            const lastSyncedVapidKey = (() => {
+              try { return localStorage.getItem('atrios_vapid_pub_synced') || ''; } catch { return ''; }
+            })();
 
-            if (res.ok) {
-              webSuccess = true;
-              lastPushRegistrationError = '';
-              if (serverPublicKey) {
-                try { localStorage.setItem('atrios_vapid_pub_synced', serverPublicKey); } catch {}
+            if (subscription && convertedKey && serverPublicKey) {
+              const existingKey = subscription.options?.applicationServerKey;
+              const hasKeyMismatch = existingKey && !uint8ArraysEqual(new Uint8Array(existingKey), convertedKey);
+              const missingKeyOnOldSub = !existingKey && lastSyncedVapidKey !== serverPublicKey;
+              if (hasKeyMismatch || missingKeyOnOldSub) {
+                console.warn('[PushService] Subscrição Web Push antiga/divergente detetada. A renovar subscrição...');
+                await subscription.unsubscribe().catch(() => {});
+                subscription = null;
               }
-              console.log('[PushService] Web Push subscription synced with backend:', metadata.companyId);
-            } else {
-              lastPushRegistrationError = `Backend /api/push/subscribe retornou status ${res.status}`;
-              console.warn('[PushService] Backend rejected /api/push/subscribe with status:', res.status);
+            }
+
+            if (!subscription && convertedKey) {
+              try {
+                subscription = await reg.pushManager.subscribe({
+                  userVisibleOnly: true,
+                  applicationServerKey: convertedKey
+                });
+              } catch (subErr: any) {
+                // Se falhou por subscrição residual inconsistente no navegador, limpar e tentar uma vez mais
+                try {
+                  const stale = await reg.pushManager.getSubscription().catch(() => null);
+                  if (stale) {
+                    await stale.unsubscribe().catch(() => {});
+                    subscription = await reg.pushManager.subscribe({
+                      userVisibleOnly: true,
+                      applicationServerKey: convertedKey
+                    });
+                  } else {
+                    lastPushRegistrationError = `PushManager subscribe: ${subErr?.message || subErr}`;
+                    console.warn('[PushService] Web Push subscribe failed:', subErr?.message || subErr);
+                  }
+                } catch (retrySubErr: any) {
+                  lastPushRegistrationError = `PushManager subscribe: ${retrySubErr?.message || retrySubErr}`;
+                  console.warn('[PushService] Web Push subscribe retry failed:', retrySubErr?.message || retrySubErr);
+                }
+              }
+            }
+
+            if (subscription) {
+              const payload = {
+                subscription,
+                companyId: metadata.companyId || 'guest',
+                plan: metadata.plan || 'free',
+                email: metadata.email || '',
+                role: metadata.role || (metadata.companyId === 'master' ? 'master' : 'user'),
+                phone: metadata.phone || '',
+                name: metadata.name || metadata.companyName || '',
+                locale: resolveDeviceLocale(metadata.locale),
+                explicitLocaleChange: Boolean(metadata.explicitLocaleChange)
+              };
+
+              const res = await postPushJsonWithRetry('/api/push/subscribe', payload);
+
+              if (res.ok) {
+                webSuccess = true;
+                lastPushRegistrationError = '';
+                try {
+                  localStorage.setItem('atrios_vapid_pub_synced', serverPublicKey);
+                  if (subscription.endpoint) {
+                    localStorage.setItem('atrios_web_push_endpoint', subscription.endpoint);
+                  }
+                } catch {}
+                console.log('[PushService] Web Push subscription synced with backend:', metadata.companyId);
+              } else {
+                lastPushRegistrationError = res.redirected
+                  ? 'Sessão/proxy redirecionou o registo push; tente recarregar o aplicativo.'
+                  : `Backend /api/push/subscribe retornou status ${res.status || 'network'}`;
+                console.warn('[PushService] Backend rejected /api/push/subscribe:', res.status, res.redirected);
+              }
             }
           }
         } catch (err: any) {
@@ -276,7 +387,7 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
       }
     }
 
-    // 2. Firebase Cloud Messaging (FCM) registration (after VAPID subscription is secured)
+    // 2. Firebase Cloud Messaging (FCM) registration — nunca ignorado mesmo se WebPush falhou
     try {
       if ('Notification' in window && Notification.permission === 'granted') {
         fcmToken = await requestFcmToken();
@@ -293,14 +404,11 @@ export async function registerPushSubscription(metadata: PushSubscriptionMetadat
             explicitLocaleChange: Boolean(metadata.explicitLocaleChange)
           };
 
-          const res = await fetch('/api/push/fcm-subscribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
+          const res = await postPushJsonWithRetry('/api/push/fcm-subscribe', payload);
 
           if (res.ok) {
             fcmSuccess = true;
+            if (webSuccess) lastPushRegistrationError = '';
             console.log('[PushService] FCM token synced with backend:', metadata.companyId);
           }
         }
@@ -669,6 +777,38 @@ function writeSysNotifCache(cache: Record<string, string>) {
   } catch {}
 }
 
+async function translateViaPublicGoogleClient(
+  txt: string,
+  targetShort: string,
+  sourceLang = 'pt'
+): Promise<string> {
+  if (!txt || !txt.trim()) return '';
+  const sl = sourceLang && sourceLang !== 'auto' ? sourceLang.split('-')[0] : 'auto';
+  const tl = targetShort === 'zh' ? 'zh-CN' : targetShort;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(txt)}`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return '';
+    const data = await res.json();
+    if (Array.isArray(data) && Array.isArray(data[0])) {
+      const joined = data[0]
+        .map((chunk: any) => (Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''))
+        .join('')
+        .trim();
+      if (joined && joined.toLowerCase() !== txt.trim().toLowerCase()) {
+        return joined;
+      }
+    }
+  } catch {
+    // ignore
+  } finally {
+    clearTimeout(timer);
+  }
+  return '';
+}
+
 export async function translateSystemNotificationPair(
   title: string,
   body: string,
@@ -718,9 +858,13 @@ export async function translateSystemNotificationPair(
           signal: controller.signal
         }).finally(() => clearTimeout(timer));
 
-        if (!resp.ok) {
-          if (attempt === 0) continue;
-          return txt;
+        const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+        if (!resp.ok || resp.redirected || !ctype.includes('application/json')) {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 200));
+            continue;
+          }
+          break;
         }
         const json = await resp.json();
         const translated = typeof json?.translatedText === 'string' ? json.translatedText.trim() : '';
@@ -737,15 +881,21 @@ export async function translateSystemNotificationPair(
           await new Promise((r) => setTimeout(r, 200));
           continue;
         }
-        return translated || txt;
       } catch {
         if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 200));
           continue;
         }
-        return txt;
       }
     }
+
+    const clientFallback = await translateViaPublicGoogleClient(txt, shortLang, sourceLang || 'pt');
+    if (clientFallback) {
+      cache[cKey] = clientFallback;
+      writeSysNotifCache(cache);
+      return clientFallback;
+    }
+
     return txt;
   };
 

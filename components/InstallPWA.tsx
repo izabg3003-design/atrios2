@@ -15,6 +15,7 @@ export const InstallPWA: React.FC<InstallPWAProps> = ({ view, locale }) => {
   const [isVisible, setIsVisible] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
+  const [isIosThirdPartyBrowser, setIsIosThirdPartyBrowser] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
   const [activeLocale, setActiveLocale] = useState<string>(() => locale || resolveDeviceLocale());
 
@@ -39,6 +40,7 @@ export const InstallPWA: React.FC<InstallPWAProps> = ({ view, locale }) => {
     const checkIOS = /iPad|iPhone|iPod/.test(userAgent) && !(window as any).MSStream;
     const checkMobile = /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
     setIsIOS(checkIOS);
+    setIsIosThirdPartyBrowser(checkIOS && /CriOS|FxiOS|EdgiOS|OPiOS/.test(userAgent));
     setIsDesktop(!checkMobile);
 
     // Registrar Service Worker de forma robusta
@@ -73,10 +75,11 @@ export const InstallPWA: React.FC<InstallPWAProps> = ({ view, locale }) => {
 
     window.addEventListener('beforeinstallprompt', handler);
 
-    // Ouvir evento customizado para abrir a janela a qualquer momento (ex: clique no botão "Baixar App")
-    const handleOpenModal = () => {
+    // Ouvir evento customizado para abrir a janela a qualquer momento (ex: clique no botão "Baixar App" ou guia iOS)
+    const handleOpenModal = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ showGuide?: boolean }>)?.detail;
       setIsVisible(true);
-      setShowIosGuide(false);
+      setShowIosGuide(Boolean(detail?.showGuide));
     };
     window.addEventListener('open-install-pwa-modal', handleOpenModal);
 
@@ -143,6 +146,9 @@ export const InstallPWA: React.FC<InstallPWAProps> = ({ view, locale }) => {
     setIsVisible(false);
     setShowIosGuide(false);
     sessionStorage.setItem('atrios_pwa_dismissed', 'true');
+    try {
+      window.dispatchEvent(new Event('atrios_install_pwa_closed'));
+    } catch {}
   };
 
   const sys = getSystemStrings(locale || activeLocale);
@@ -150,7 +156,7 @@ export const InstallPWA: React.FC<InstallPWAProps> = ({ view, locale }) => {
   return (
     <AnimatePresence>
       {isVisible && (
-        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div className="fixed inset-0 z-[99998] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
           <motion.div
             initial={{ scale: 0.9, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
@@ -243,11 +249,18 @@ export const InstallPWA: React.FC<InstallPWAProps> = ({ view, locale }) => {
                   <Share2 size={16} /> {sys.installGuideHeading}
                 </h4>
                 {isIOS ? (
-                  <ol className="text-xs text-slate-300 space-y-2 list-decimal list-inside">
-                    <li>{sys.installIosStep1}</li>
-                    <li>{sys.installIosStep2}</li>
-                    <li>{sys.installIosStep3}</li>
-                  </ol>
+                  <div className="space-y-2">
+                    {isIosThirdPartyBrowser && (
+                      <p className="text-[11px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-400/30 rounded-lg px-2.5 py-1.5">
+                        Safari (iPhone/iPad): abra este link primeiro no Safari para ativar notificações no iOS.
+                      </p>
+                    )}
+                    <ol className="text-xs text-slate-300 space-y-2 list-decimal list-inside">
+                      <li>{sys.installIosStep1}</li>
+                      <li>{sys.installIosStep2}</li>
+                      <li>{sys.installIosStep3}</li>
+                    </ol>
+                  </div>
                 ) : isDesktop ? (
                   <ol className="text-xs text-slate-300 space-y-2 list-decimal list-inside">
                     <li>{sys.installDesktopStep1}</li>
