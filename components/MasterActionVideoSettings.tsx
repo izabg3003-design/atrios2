@@ -28,17 +28,27 @@ import {
   extractYouTubeId, 
   DEFAULT_ACTION_VIDEO_CONFIG 
 } from '../services/storage';
+import { Locale } from '../translations';
+import { getMasterStrings } from './masterTranslations';
+import { getMasterSubStrings } from './masterSubTranslations';
 
 interface MasterActionVideoSettingsProps {
   onSuccessToast?: (msg: string) => void;
+  locale?: Locale;
 }
 
-export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps> = ({ onSuccessToast }) => {
+export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps> = ({
+  onSuccessToast,
+  locale = 'pt-PT'
+}) => {
+  const safeLocale = (locale as Locale) || 'pt-PT';
+  const mt = getMasterStrings(safeLocale);
+  const ms = getMasterSubStrings(safeLocale);
   const [config, setConfig] = useState<ActionVideoConfig>(getStoredActionVideoConfig);
   const [selectedType, setSelectedType] = useState<ActionVideoType>(config.type || 'default');
   const [youtubeInput, setYoutubeInput] = useState(config.youtubeUrl || '');
   const [videoUrlInput, setVideoUrlInput] = useState(config.videoUrl || '');
-  const [videoTitle, setVideoTitle] = useState(config.title || 'Veja como funciona em 60 segundos');
+  const [videoTitle, setVideoTitle] = useState(config.title || '');
   const [autoPlay, setAutoPlay] = useState(config.autoPlay ?? false);
   const [muted, setMuted] = useState(config.muted ?? false);
   const [loop, setLoop] = useState(config.loop ?? false);
@@ -62,7 +72,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
         setSelectedType(e.detail.type || 'default');
         setYoutubeInput(e.detail.youtubeUrl || '');
         setVideoUrlInput(e.detail.videoUrl || '');
-        setVideoTitle(e.detail.title || 'Veja como funciona em 60 segundos');
+        setVideoTitle(e.detail.title || '');
         setAutoPlay(e.detail.autoPlay ?? false);
         setMuted(e.detail.muted ?? false);
         setLoop(e.detail.loop ?? false);
@@ -82,7 +92,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
     if (!file) return;
 
     if (!file.type.startsWith('video/')) {
-      setFeedback({ type: 'error', message: 'Por favor seleccione um ficheiro de vídeo válido (.mp4, .webm, .mov, etc).' });
+      setFeedback({ type: 'error', message: mt.hvInvalidFile });
       return;
     }
 
@@ -109,12 +119,12 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
       setIsUploading(false);
       setUploadProgress(100);
       setPreviewKey(prev => prev + 1);
-      setFeedback({ type: 'success', message: `Vídeo "${file.name}" carregado com sucesso!` });
+      setFeedback({ type: 'success', message: `${mt.hvUploadSuccess} (${file.name})` });
     };
 
     reader.onerror = () => {
       setIsUploading(false);
-      setFeedback({ type: 'error', message: 'Erro ao processar ficheiro de vídeo.' });
+      setFeedback({ type: 'error', message: mt.hvUploadError });
     };
 
     reader.readAsDataURL(file);
@@ -128,19 +138,19 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
     let parsedYtId = '';
     if (selectedType === 'youtube') {
       if (!youtubeInput.trim()) {
-        setFeedback({ type: 'error', message: 'Insira o link ou URL do vídeo do YouTube.' });
+        setFeedback({ type: 'error', message: ms.vidYtUrlLabel });
         setIsSaving(false);
         return;
       }
       parsedYtId = extractYouTubeId(youtubeInput) || '';
       if (!parsedYtId) {
-        setFeedback({ type: 'error', message: 'Link do YouTube inválido. Exemplo suportado: https://www.youtube.com/watch?v=XXXX ou https://youtu.be/XXXX' });
+        setFeedback({ type: 'error', message: ms.vidInvalidYtUrl });
         setIsSaving(false);
         return;
       }
     } else if (selectedType === 'upload') {
       if (!videoUrlInput.trim()) {
-        setFeedback({ type: 'error', message: 'Faça upload de um vídeo ou insira um link direto de vídeo.' });
+        setFeedback({ type: 'error', message: ms.vidMissingVideoUrl });
         setIsSaving(false);
         return;
       }
@@ -151,7 +161,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
       youtubeUrl: youtubeInput.trim(),
       youtubeId: parsedYtId || (selectedType === 'youtube' ? detectedYouTubeId || '' : ''),
       videoUrl: videoUrlInput.trim(),
-      title: videoTitle.trim() || 'Veja como funciona em 60 segundos',
+      title: videoTitle.trim() || ms.actTitle,
       autoPlay,
       muted,
       loop,
@@ -164,18 +174,18 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
     if (res.success) {
       setConfig(newConfig);
       setPreviewKey(prev => prev + 1);
-      setFeedback({ type: 'success', message: 'Vídeo da seção "Veja em Ação" guardado e publicado com sucesso!' });
+      setFeedback({ type: 'success', message: ms.actSuccessMsg });
       if (onSuccessToast) {
-        onSuccessToast('Vídeo "Veja em Ação" atualizado com sucesso na Landing Page!');
+        onSuccessToast(ms.actToastMsg);
       }
     } else {
-      setFeedback({ type: 'error', message: 'Erro ao guardar configurações. Tente novamente.' });
+      setFeedback({ type: 'error', message: mt.hvSaveError });
     }
   };
 
   // Reset to default
   const handleReset = async () => {
-    if (!window.confirm('Tem a certeza que deseja restaurar o vídeo padrão da seção Veja em Ação?')) {
+    if (!window.confirm(ms.actResetConfirm)) {
       return;
     }
     setIsSaving(true);
@@ -189,7 +199,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
       setFileName(null);
       setFileSizeText(null);
       setPreviewKey(prev => prev + 1);
-      setFeedback({ type: 'success', message: 'Configuração padrão de Veja em Ação restaurada!' });
+      setFeedback({ type: 'success', message: ms.actResetSuccess });
     }
   };
 
@@ -204,15 +214,15 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
           <div>
             <div className="flex items-center gap-2">
               <span className="px-3 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-black uppercase tracking-wider">
-                Seção "Veja em Ação"
+                {ms.actBadge}
               </span>
-              <span className="text-xs text-slate-400 font-bold">• 60 Segundos</span>
+              <span className="text-xs text-slate-400 font-bold">• {ms.actDurationBadge}</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight mt-1">
-              Vídeo "Veja como funciona em 60 segundos"
+              {ms.actTitle}
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 font-medium max-w-2xl mt-1">
-              Configure o vídeo demonstrativo exibido na seção intermediária da Landing Page. Insira um link do YouTube, faça upload de um vídeo ou use a demonstração interativa padrão.
+              {ms.actSubtitle}
             </p>
           </div>
         </div>
@@ -222,9 +232,9 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
             onClick={handleReset}
             disabled={isSaving}
             className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 font-black text-xs uppercase tracking-wider transition-all flex items-center gap-2"
-            title="Restaurar padrão"
+            title={mt.hvResetBtn}
           >
-            <RefreshCw size={14} /> Restaurar Padrão
+            <RefreshCw size={14} /> {mt.hvResetBtn}
           </button>
         </div>
       </div>
@@ -256,7 +266,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
           <div className="bg-white/5 border border-white/10 p-6 rounded-[2rem] space-y-4 shadow-xl">
             <h3 className="text-sm font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
               <Tv size={16} className="text-amber-400" />
-              1. Seleccione o Formato do Vídeo
+              {ms.vidChooseFormat}
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -276,14 +286,14 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                   }`}>
                     <Sparkles size={20} />
                   </div>
-                  <h4 className="text-xs font-black uppercase tracking-tight block">Demonstração Padrão</h4>
+                  <h4 className="text-xs font-black uppercase tracking-tight block">{ms.actDefaultTitle}</h4>
                   <p className="text-[11px] text-slate-400 mt-1 leading-tight">
-                    Botão de play com abertura de modal interativo de demonstração.
+                    {ms.actDefaultDesc}
                   </p>
                 </div>
                 {selectedType === 'default' && (
                   <span className="mt-3 inline-block px-2 py-0.5 bg-amber-500 text-slate-950 rounded text-[9px] font-black uppercase">
-                    Activo
+                    {ms.vidActiveTag}
                   </span>
                 )}
               </button>
@@ -304,14 +314,14 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                   }`}>
                     <Youtube size={20} />
                   </div>
-                  <h4 className="text-xs font-black uppercase tracking-tight block">Vídeo do YouTube</h4>
+                  <h4 className="text-xs font-black uppercase tracking-tight block">{ms.vidYtTitle}</h4>
                   <p className="text-[11px] text-slate-400 mt-1 leading-tight">
-                    Incorpora o player do YouTube diretamente no quadro da seção.
+                    {ms.actYtDesc}
                   </p>
                 </div>
                 {selectedType === 'youtube' && (
                   <span className="mt-3 inline-block px-2 py-0.5 bg-red-600 text-white rounded text-[9px] font-black uppercase">
-                    Activo
+                    {ms.vidActiveTag}
                   </span>
                 )}
               </button>
@@ -332,14 +342,14 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                   }`}>
                     <Upload size={20} />
                   </div>
-                  <h4 className="text-xs font-black uppercase tracking-tight block">Upload de Vídeo</h4>
+                  <h4 className="text-xs font-black uppercase tracking-tight block">{ms.vidUploadTitle}</h4>
                   <p className="text-[11px] text-slate-400 mt-1 leading-tight">
-                    Ficheiro MP4 / WebM nativo com reprodução de alta performance.
+                    {ms.actUploadDesc}
                   </p>
                 </div>
                 {selectedType === 'upload' && (
                   <span className="mt-3 inline-block px-2 py-0.5 bg-blue-600 text-white rounded text-[9px] font-black uppercase">
-                    Activo
+                    {ms.vidActiveTag}
                   </span>
                 )}
               </button>
@@ -351,12 +361,12 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
             <div className="bg-white/5 border border-white/10 p-6 rounded-[2rem] space-y-4 shadow-xl animate-in fade-in">
               <h3 className="text-sm font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <Youtube size={18} className="text-red-500" />
-                2. Configurar Link do YouTube
+                {ms.vidConfigYtHeader}
               </h3>
 
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-300">
-                  Link ou URL do Vídeo no YouTube:
+                  {ms.vidYtUrlLabel}
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -366,7 +376,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                     type="url"
                     value={youtubeInput}
                     onChange={(e) => setYoutubeInput(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=... ou https://youtu.be/..."
+                    placeholder="https://www.youtube.com/watch?v=... / https://youtu.be/..."
                     className="w-full pl-10 pr-24 py-3.5 bg-slate-950/80 border border-white/10 rounded-xl text-xs font-bold text-white outline-none focus:border-red-500 transition-all font-mono"
                   />
                   {youtubeInput && (
@@ -375,7 +385,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                       onClick={() => setYoutubeInput('')}
                       className="absolute inset-y-0 right-2 px-2.5 my-1.5 bg-white/10 hover:bg-white/20 text-slate-300 rounded-lg text-[10px] font-black uppercase"
                     >
-                      Limpar
+                      {mt.hvRemoveBtn}
                     </button>
                   )}
                 </div>
@@ -385,17 +395,17 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                   isYouTubeValid ? (
                     <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-bold">
                       <CheckCircle2 size={16} className="shrink-0" />
-                      <span>ID do YouTube detectado: <strong className="font-mono">{detectedYouTubeId}</strong></span>
+                      <span>{ms.vidYtDetected} <strong className="font-mono">{detectedYouTubeId}</strong></span>
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs font-bold">
                       <AlertCircle size={16} className="shrink-0" />
-                      <span>Formato não reconhecido. Certifique-se de colar um link completo do YouTube.</span>
+                      <span>{ms.vidYtInvalid}</span>
                     </div>
                   )
                 ) : (
                   <p className="text-[11px] text-slate-400">
-                    Insira qualquer URL de vídeo do YouTube (<code className="text-red-400 font-mono">youtube.com/watch?v=...</code> ou <code className="text-red-400 font-mono">youtu.be/...</code>).
+                    {ms.vidYtHint}
                   </p>
                 )}
               </div>
@@ -403,13 +413,13 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
               {/* Video Title */}
               <div className="space-y-2 pt-2 border-t border-white/5">
                 <label className="block text-xs font-bold text-slate-300">
-                  Título do Vídeo:
+                  {ms.vidTitleLabel}
                 </label>
                 <input
                   type="text"
                   value={videoTitle}
                   onChange={(e) => setVideoTitle(e.target.value)}
-                  placeholder="Ex: Veja o Átrios Build em Ação em 60 segundos"
+                  placeholder={ms.vidTitlePlaceholder}
                   className="w-full px-4 py-3 bg-slate-950/80 border border-white/10 rounded-xl text-xs font-bold text-white outline-none focus:border-amber-500 transition-all"
                 />
               </div>
@@ -420,7 +430,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
             <div className="bg-white/5 border border-white/10 p-6 rounded-[2rem] space-y-5 shadow-xl animate-in fade-in">
               <h3 className="text-sm font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <Upload size={18} className="text-blue-400" />
-                2. Fazer Upload ou Inserir URL Direta do Vídeo
+                {ms.vidUploadOrUrlHeader}
               </h3>
 
               {/* Drag & drop / Click box */}
@@ -441,10 +451,10 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                 </div>
                 
                 <p className="text-xs font-black uppercase tracking-wider text-white">
-                  Clique para seleccionar o ficheiro de vídeo
+                  {mt.hvUploadBtn}
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Formatos suportados: MP4, WebM, MOV, OGG (Recomendado: MP4 1080p ou 720p)
+                  {ms.vidFormatsHint}
                 </p>
 
                 {fileName && (
@@ -459,7 +469,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
               {isUploading && (
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-[11px] text-slate-300 font-bold">
-                    <span>A processar vídeo...</span>
+                    <span>{mt.hvUploadingBtn}</span>
                     <span>{uploadProgress}%</span>
                   </div>
                   <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
@@ -474,14 +484,14 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
               {/* Direct URL Alternative */}
               <div className="space-y-2 pt-2 border-t border-white/5">
                 <label className="block text-xs font-bold text-slate-300">
-                  Ou cole um link direto de vídeo (URL .mp4 / .webm):
+                  {ms.vidDirectUrlLabel}
                 </label>
                 <div className="relative">
                   <input
                     type="url"
                     value={videoUrlInput}
                     onChange={(e) => setVideoUrlInput(e.target.value)}
-                    placeholder="https://exemplo.com/meu-video-acao.mp4"
+                    placeholder={mt.hvUrlPlaceholder}
                     className="w-full px-4 py-3 bg-slate-950/80 border border-white/10 rounded-xl text-xs font-bold text-white outline-none focus:border-blue-500 transition-all font-mono"
                   />
                   {videoUrlInput && (
@@ -490,7 +500,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                       onClick={() => { setVideoUrlInput(''); setFileName(null); }}
                       className="absolute inset-y-0 right-2 px-2.5 my-1.5 bg-white/10 hover:bg-white/20 text-slate-300 rounded-lg text-[10px] font-black uppercase"
                     >
-                      Limpar
+                      {mt.hvRemoveBtn}
                     </button>
                   )}
                 </div>
@@ -499,13 +509,13 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
               {/* Video Title */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-300">
-                  Título do Vídeo:
+                  {ms.vidTitleLabel}
                 </label>
                 <input
                   type="text"
                   value={videoTitle}
                   onChange={(e) => setVideoTitle(e.target.value)}
-                  placeholder="Ex: Veja o Átrios Build em Ação em 60 segundos"
+                  placeholder={ms.vidTitlePlaceholder}
                   className="w-full px-4 py-3 bg-slate-950/80 border border-white/10 rounded-xl text-xs font-bold text-white outline-none focus:border-blue-500 transition-all"
                 />
               </div>
@@ -517,15 +527,15 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
             <div className="bg-white/5 border border-white/10 p-6 rounded-[2rem] space-y-4 shadow-xl animate-in fade-in">
               <h3 className="text-sm font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <Sliders size={16} className="text-amber-400" />
-                3. Opções de Reprodução
+                {ms.vidPlaybackHeader}
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* Autoplay */}
                 <label className="flex items-center justify-between p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
                   <div className="space-y-0.5">
-                    <span className="text-xs font-black text-white uppercase block">Reprodução Automática</span>
-                    <span className="text-[10px] text-slate-400 block">Inicia ao rolar até à seção</span>
+                    <span className="text-xs font-black text-white uppercase block">{ms.vidAutoplay}</span>
+                    <span className="text-[10px] text-slate-400 block">{ms.actAutoplaySub}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -540,9 +550,9 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                   <div className="space-y-0.5">
                     <span className="text-xs font-black text-white uppercase block flex items-center gap-1.5">
                       {muted ? <VolumeX size={13} className="text-slate-400" /> : <Volume2 size={13} className="text-amber-400" />}
-                      Áudio Inicial Mudo
+                      {ms.vidMuted}
                     </span>
-                    <span className="text-[10px] text-slate-400 block">Silencia o som inicial</span>
+                    <span className="text-[10px] text-slate-400 block">{ms.actMutedSub}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -556,9 +566,9 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                 <label className="flex items-center justify-between p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
                   <div className="space-y-0.5">
                     <span className="text-xs font-black text-white uppercase block flex items-center gap-1.5">
-                      <Repeat size={13} className="text-slate-400" /> Repetição Contínua
+                      <Repeat size={13} className="text-slate-400" /> {ms.vidLoop}
                     </span>
-                    <span className="text-[10px] text-slate-400 block">Reinicia ao terminar</span>
+                    <span className="text-[10px] text-slate-400 block">{ms.vidLoopSub}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -571,8 +581,8 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                 {/* Show Controls */}
                 <label className="flex items-center justify-between p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
                   <div className="space-y-0.5">
-                    <span className="text-xs font-black text-white uppercase block">Barra de Controlos</span>
-                    <span className="text-[10px] text-slate-400 block">Exibe botões de pausa e volume</span>
+                    <span className="text-xs font-black text-white uppercase block">{ms.vidControls}</span>
+                    <span className="text-[10px] text-slate-400 block">{ms.actControlsSub}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -595,12 +605,12 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
               {isSaving ? (
                 <>
                   <RefreshCw size={18} className="animate-spin" />
-                  <span>A Guardar e Publicar...</span>
+                  <span>{mt.hvSavingBtn}</span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 size={18} />
-                  <span>Guardar e Publicar na Seção "Veja em Ação"</span>
+                  <span>{ms.actSaveBtn}</span>
                 </>
               )}
             </button>
@@ -615,11 +625,11 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
               <div className="flex items-center gap-2">
                 <Eye size={16} className="text-amber-400" />
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-300">
-                  Pré-visualização da Seção
+                  {ms.actPreviewTitle}
                 </h3>
               </div>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/10 text-slate-400">
-                Moldura 16:10
+                {ms.actPreviewFrameBadge}
               </span>
             </div>
 
@@ -631,7 +641,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                   <iframe
                     className="w-full h-full border-0"
                     src={`https://www.youtube.com/embed/${detectedYouTubeId}?autoplay=${autoPlay ? 1 : 0}&mute=${muted ? 1 : 0}&loop=${loop ? 1 : 0}&playlist=${detectedYouTubeId}&controls=${showControls ? 1 : 0}&rel=0&modestbranding=1`}
-                    title={videoTitle || "Veja como funciona em 60 segundos"}
+                    title={videoTitle || ms.actTitle}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                     allowFullScreen
                   />
@@ -640,8 +650,8 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                     <div className="w-12 h-12 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center mx-auto">
                       <Youtube size={24} />
                     </div>
-                    <p className="text-xs font-bold text-slate-300">Aguardando link do YouTube</p>
-                    <p className="text-[10px] text-slate-500">Insira a URL no campo à esquerda</p>
+                    <p className="text-xs font-bold text-slate-300">{ms.vidWaitingYt}</p>
+                    <p className="text-[10px] text-slate-500">{ms.vidEnterUrlLeft}</p>
                   </div>
                 )
               ) : selectedType === 'upload' ? (
@@ -660,8 +670,8 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                     <div className="w-12 h-12 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center mx-auto">
                       <Upload size={24} />
                     </div>
-                    <p className="text-xs font-bold text-slate-300">Nenhum vídeo carregado</p>
-                    <p className="text-[10px] text-slate-500">Faça upload ou cole um link direto</p>
+                    <p className="text-xs font-bold text-slate-300">{mt.hvNoVideo}</p>
+                    <p className="text-[10px] text-slate-500">{ms.vidUploadOrPasteHint}</p>
                   </div>
                 )
               ) : (
@@ -670,7 +680,7 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                   <div className="absolute inset-0 opacity-40 blur-[1px] p-4">
                     <div className="h-full w-full bg-white rounded-xl p-4 text-slate-900 space-y-2">
                       <div className="flex justify-between border-b pb-1 text-[11px] font-black">
-                        <span>Orçamento Demonstrativo</span>
+                        <span>{ms.vidDemoQuote}</span>
                         <span className="text-amber-600">6.840,00 €</span>
                       </div>
                       <div className="h-3 bg-slate-100 rounded w-3/4" />
@@ -683,10 +693,10 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
                       <Play size={28} className="fill-slate-950 ml-1" />
                     </div>
                     <p className="text-white font-black text-sm mt-3 tracking-tight">
-                      Assistir Demonstração (60 segundos)
+                      {ms.actWatchDemo}
                     </p>
                     <span className="text-slate-400 text-[10px] mt-1 font-medium">
-                      Clique para ver o sistema em funcionamento
+                      {ms.actClickDemo}
                     </span>
                   </div>
                 </div>
@@ -695,8 +705,8 @@ export const MasterActionVideoSettings: React.FC<MasterActionVideoSettingsProps>
             </div>
 
             <div className="mt-4 p-4 rounded-xl bg-white/5 border border-white/5 text-[11px] text-slate-400 leading-relaxed">
-              <strong className="text-slate-200 block mb-1">💡 Dica da Seção:</strong>
-              O vídeo configurado aqui aparecerá diretamente na seção "VEJA EM AÇÃO - Veja como funciona em 60 segundos" da página inicial.
+              <strong className="text-slate-200 block mb-1">{ms.vidTipTitle}</strong>
+              {ms.actTipDesc}
             </div>
           </div>
         </div>

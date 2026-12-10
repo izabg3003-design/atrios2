@@ -29,19 +29,30 @@ import {
   DEFAULT_HERO_VIDEO_CONFIG 
 } from '../services/storage';
 import { MasterActionVideoSettings } from './MasterActionVideoSettings';
+import { Locale } from '../translations';
+import { getMasterStrings } from './masterTranslations';
+import { getMasterSubStrings } from './masterSubTranslations';
 
 interface MasterHeroVideoSettingsProps {
   onSuccessToast?: (msg: string) => void;
   defaultVideoTab?: 'hero' | 'action';
+  locale?: Locale;
 }
 
-export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = ({ onSuccessToast, defaultVideoTab = 'hero' }) => {
+export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = ({
+  onSuccessToast,
+  defaultVideoTab = 'hero',
+  locale = 'pt-PT'
+}) => {
+  const safeLocale = (locale as Locale) || 'pt-PT';
+  const mt = getMasterStrings(safeLocale);
+  const ms = getMasterSubStrings(safeLocale);
   const [activeVideoTab, setActiveVideoTab] = useState<'hero' | 'action'>(defaultVideoTab);
   const [config, setConfig] = useState<HeroVideoConfig>(getStoredHeroVideoConfig);
   const [selectedType, setSelectedType] = useState<HeroVideoType>(config.type || 'default');
   const [youtubeInput, setYoutubeInput] = useState(config.youtubeUrl || '');
   const [videoUrlInput, setVideoUrlInput] = useState(config.videoUrl || '');
-  const [videoTitle, setVideoTitle] = useState(config.title || 'Demonstração Átrios Build');
+  const [videoTitle, setVideoTitle] = useState(config.title || '');
   const [autoPlay, setAutoPlay] = useState(config.autoPlay ?? true);
   const [muted, setMuted] = useState(config.muted ?? true);
   const [loop, setLoop] = useState(config.loop ?? true);
@@ -65,7 +76,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
         setSelectedType(e.detail.type || 'default');
         setYoutubeInput(e.detail.youtubeUrl || '');
         setVideoUrlInput(e.detail.videoUrl || '');
-        setVideoTitle(e.detail.title || 'Demonstração Átrios Build');
+        setVideoTitle(e.detail.title || '');
         setAutoPlay(e.detail.autoPlay ?? true);
         setMuted(e.detail.muted ?? true);
         setLoop(e.detail.loop ?? true);
@@ -85,7 +96,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
     if (!file) return;
 
     if (!file.type.startsWith('video/')) {
-      setFeedback({ type: 'error', message: 'Por favor seleccione um ficheiro de vídeo válido (.mp4, .webm, .mov, etc).' });
+      setFeedback({ type: 'error', message: mt.hvInvalidFile });
       return;
     }
 
@@ -113,12 +124,12 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
       setIsUploading(false);
       setUploadProgress(100);
       setPreviewKey(prev => prev + 1);
-      setFeedback({ type: 'success', message: `Vídeo "${file.name}" carregado com sucesso!` });
+      setFeedback({ type: 'success', message: `${mt.hvUploadSuccess} (${file.name})` });
     };
 
     reader.onerror = () => {
       setIsUploading(false);
-      setFeedback({ type: 'error', message: 'Erro ao processar ficheiro de vídeo.' });
+      setFeedback({ type: 'error', message: mt.hvUploadError });
     };
 
     reader.readAsDataURL(file);
@@ -132,19 +143,19 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
     let parsedYtId = '';
     if (selectedType === 'youtube') {
       if (!youtubeInput.trim()) {
-        setFeedback({ type: 'error', message: 'Insira o link ou URL do vídeo do YouTube.' });
+        setFeedback({ type: 'error', message: ms.vidYtUrlLabel });
         setIsSaving(false);
         return;
       }
       parsedYtId = extractYouTubeId(youtubeInput) || '';
       if (!parsedYtId) {
-        setFeedback({ type: 'error', message: 'Link do YouTube inválido. Exemplo suportado: https://www.youtube.com/watch?v=XXXX ou https://youtu.be/XXXX' });
+        setFeedback({ type: 'error', message: ms.vidInvalidYtUrl });
         setIsSaving(false);
         return;
       }
     } else if (selectedType === 'upload') {
       if (!videoUrlInput.trim()) {
-        setFeedback({ type: 'error', message: 'Faça upload de um vídeo ou insira um link direto de vídeo.' });
+        setFeedback({ type: 'error', message: ms.vidMissingVideoUrl });
         setIsSaving(false);
         return;
       }
@@ -155,7 +166,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
       youtubeUrl: youtubeInput.trim(),
       youtubeId: parsedYtId || (selectedType === 'youtube' ? detectedYouTubeId || '' : ''),
       videoUrl: videoUrlInput.trim(),
-      title: videoTitle.trim() || 'Demonstração Átrios Build',
+      title: videoTitle.trim() || ms.vidTitlePlaceholder,
       autoPlay,
       muted,
       loop,
@@ -168,18 +179,18 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
     if (res.success) {
       setConfig(newConfig);
       setPreviewKey(prev => prev + 1);
-      setFeedback({ type: 'success', message: 'Configurações de vídeo da Landing Page guardadas e publicadas com sucesso!' });
+      setFeedback({ type: 'success', message: mt.hvSaveSuccess });
       if (onSuccessToast) {
-        onSuccessToast('Vídeo do Hero atualizado com sucesso na Landing Page!');
+        onSuccessToast(mt.hvSaveSuccess);
       }
     } else {
-      setFeedback({ type: 'error', message: 'Erro ao guardar configurações. Tente novamente.' });
+      setFeedback({ type: 'error', message: mt.hvSaveError });
     }
   };
 
   // Reset to default interactive demo
   const handleReset = async () => {
-    if (!window.confirm('Tem a certeza que deseja restaurar a demonstração padrão da landing page?')) {
+    if (!window.confirm(mt.hvConfirmReset)) {
       return;
     }
     setIsSaving(true);
@@ -193,7 +204,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
       setFileName(null);
       setFileSizeText(null);
       setPreviewKey(prev => prev + 1);
-      setFeedback({ type: 'success', message: 'Demonstração padrão restaurada com sucesso!' });
+      setFeedback({ type: 'success', message: ms.vidResetToast });
     }
   };
 
@@ -211,7 +222,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
             }`}
           >
             <Film size={15} />
-            <span>1. Vídeo do Hero (Topo)</span>
+            <span>{ms.vidTabHero}</span>
           </button>
 
           <button
@@ -223,17 +234,17 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
             }`}
           >
             <Zap size={15} />
-            <span>2. Vídeo "Veja em Ação" (60s)</span>
+            <span>{ms.vidTabAction}</span>
           </button>
         </div>
 
         <span className="text-[11px] font-bold text-slate-400 px-3 hidden sm:inline-block">
-          Gestão de Vídeos da Landing Page
+          {ms.vidTabRightHint}
         </span>
       </div>
 
       {activeVideoTab === 'action' ? (
-        <MasterActionVideoSettings onSuccessToast={onSuccessToast} />
+        <MasterActionVideoSettings locale={safeLocale} onSuccessToast={onSuccessToast} />
       ) : (
         <>
           {/* Header Banner */}
@@ -245,15 +256,15 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
               <div>
                 <div className="flex items-center gap-2">
                   <span className="px-3 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-black uppercase tracking-wider">
-                    Landing Page Hero
+                    {mt.hvBadge}
                   </span>
-                  <span className="text-xs text-slate-400 font-bold">• Controlo de Exibição</span>
+                  <span className="text-xs text-slate-400 font-bold">• {ms.vidControlSub}</span>
                 </div>
                 <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight mt-1">
-                  Vídeo de Apresentação no Hero
+                  {mt.hvTitle}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 font-medium max-w-2xl mt-1">
-                  Personalize o elemento visual principal da Landing Page. Escolha entre o mockup interativo padrão, um vídeo incorporado do YouTube ou faça upload de um vídeo demonstrativo.
+                  {mt.hvSubtitle}
                 </p>
               </div>
             </div>
@@ -263,9 +274,9 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                 onClick={handleReset}
                 disabled={isSaving}
                 className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 font-black text-xs uppercase tracking-wider transition-all flex items-center gap-2"
-                title="Restaurar visual padrão"
+                title={mt.hvResetBtn}
               >
-                <RefreshCw size={14} /> Restaurar Padrão
+                <RefreshCw size={14} /> {mt.hvResetBtn}
               </button>
             </div>
           </div>
@@ -298,7 +309,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
           <div className="bg-white/5 border border-white/10 p-6 rounded-[2rem] space-y-4 shadow-xl">
             <h3 className="text-sm font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
               <Tv size={16} className="text-amber-400" />
-              1. Seleccione o Formato de Apresentação
+              {ms.vidChooseFormat}
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -318,14 +329,14 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                   }`}>
                     <Sparkles size={20} />
                   </div>
-                  <h4 className="text-xs font-black uppercase tracking-tight block">Demonstração Padrão</h4>
+                  <h4 className="text-xs font-black uppercase tracking-tight block">{ms.vidDefaultTitle}</h4>
                   <p className="text-[11px] text-slate-400 mt-1 leading-tight">
-                    Mockup interativo com prévia real de orçamento em ecrã de portátil.
+                    {ms.vidDefaultDesc}
                   </p>
                 </div>
                 {selectedType === 'default' && (
                   <span className="mt-3 inline-block px-2 py-0.5 bg-amber-500 text-slate-950 rounded text-[9px] font-black uppercase">
-                    Activo
+                    {ms.vidActiveTag}
                   </span>
                 )}
               </button>
@@ -346,14 +357,14 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                   }`}>
                     <Youtube size={20} />
                   </div>
-                  <h4 className="text-xs font-black uppercase tracking-tight block">Vídeo do YouTube</h4>
+                  <h4 className="text-xs font-black uppercase tracking-tight block">{ms.vidYtTitle}</h4>
                   <p className="text-[11px] text-slate-400 mt-1 leading-tight">
-                    Incorpora a janela / player oficial do YouTube no ecrã do Hero.
+                    {ms.vidYtDesc}
                   </p>
                 </div>
                 {selectedType === 'youtube' && (
                   <span className="mt-3 inline-block px-2 py-0.5 bg-red-600 text-white rounded text-[9px] font-black uppercase">
-                    Activo
+                    {ms.vidActiveTag}
                   </span>
                 )}
               </button>
@@ -374,14 +385,14 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                   }`}>
                     <Upload size={20} />
                   </div>
-                  <h4 className="text-xs font-black uppercase tracking-tight block">Upload de Vídeo</h4>
+                  <h4 className="text-xs font-black uppercase tracking-tight block">{ms.vidUploadTitle}</h4>
                   <p className="text-[11px] text-slate-400 mt-1 leading-tight">
-                    Ficheiro MP4 / WebM com reprodutor nativo de alta performance.
+                    {ms.vidUploadDesc}
                   </p>
                 </div>
                 {selectedType === 'upload' && (
                   <span className="mt-3 inline-block px-2 py-0.5 bg-blue-600 text-white rounded text-[9px] font-black uppercase">
-                    Activo
+                    {ms.vidActiveTag}
                   </span>
                 )}
               </button>
@@ -393,12 +404,12 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
             <div className="bg-white/5 border border-white/10 p-6 rounded-[2rem] space-y-4 shadow-xl animate-in fade-in">
               <h3 className="text-sm font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <Youtube size={18} className="text-red-500" />
-                2. Configurar Link do YouTube
+                {ms.vidConfigYtHeader}
               </h3>
 
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-300">
-                  Link ou URL do Vídeo no YouTube:
+                  {ms.vidYtUrlLabel}
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -408,7 +419,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                     type="url"
                     value={youtubeInput}
                     onChange={(e) => setYoutubeInput(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=dQw4w9WgXcQ ou https://youtu.be/..."
+                    placeholder="https://www.youtube.com/watch?v=... / https://youtu.be/..."
                     className="w-full pl-10 pr-24 py-3.5 bg-slate-950/80 border border-white/10 rounded-xl text-xs font-bold text-white outline-none focus:border-red-500 transition-all font-mono"
                   />
                   {youtubeInput && (
@@ -417,7 +428,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                       onClick={() => setYoutubeInput('')}
                       className="absolute inset-y-0 right-2 px-2.5 my-1.5 bg-white/10 hover:bg-white/20 text-slate-300 rounded-lg text-[10px] font-black uppercase"
                     >
-                      Limpar
+                      {mt.hvRemoveBtn}
                     </button>
                   )}
                 </div>
@@ -427,17 +438,17 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                   isYouTubeValid ? (
                     <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-bold">
                       <CheckCircle2 size={16} className="shrink-0" />
-                      <span>ID do YouTube detectado com sucesso: <strong className="font-mono">{detectedYouTubeId}</strong></span>
+                      <span>{ms.vidYtDetected} <strong className="font-mono">{detectedYouTubeId}</strong></span>
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs font-bold">
                       <AlertCircle size={16} className="shrink-0" />
-                      <span>Formato não reconhecido. Certifique-se de colar um link completo do YouTube.</span>
+                      <span>{ms.vidYtInvalid}</span>
                     </div>
                   )
                 ) : (
                   <p className="text-[11px] text-slate-400">
-                    Suporta links padrão (<code className="text-red-400 font-mono">youtube.com/watch?v=...</code>), links curtos (<code className="text-red-400 font-mono">youtu.be/...</code>) e YouTube Shorts.
+                    {ms.vidYtHint}
                   </p>
                 )}
               </div>
@@ -445,13 +456,13 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
               {/* Video Title */}
               <div className="space-y-2 pt-2 border-t border-white/5">
                 <label className="block text-xs font-bold text-slate-300">
-                  Título da Apresentação:
+                  {ms.vidTitleLabel}
                 </label>
                 <input
                   type="text"
                   value={videoTitle}
                   onChange={(e) => setVideoTitle(e.target.value)}
-                  placeholder="Ex: Conheça o Átrios Build em 1 Minuto"
+                  placeholder={ms.vidTitlePlaceholder}
                   className="w-full px-4 py-3 bg-slate-950/80 border border-white/10 rounded-xl text-xs font-bold text-white outline-none focus:border-amber-500 transition-all"
                 />
               </div>
@@ -462,7 +473,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
             <div className="bg-white/5 border border-white/10 p-6 rounded-[2rem] space-y-5 shadow-xl animate-in fade-in">
               <h3 className="text-sm font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <Upload size={18} className="text-blue-400" />
-                2. Fazer Upload ou Inserir URL Direta do Vídeo
+                {ms.vidUploadOrUrlHeader}
               </h3>
 
               {/* Drag & drop / Click box */}
@@ -483,10 +494,10 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                 </div>
                 
                 <p className="text-xs font-black uppercase tracking-wider text-white">
-                  Clique para seleccionar o ficheiro de vídeo
+                  {mt.hvUploadBtn}
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Formatos suportados: MP4, WebM, MOV, OGG (Recomendado: MP4 1080p ou 720p)
+                  {ms.vidFormatsHint}
                 </p>
 
                 {fileName && (
@@ -501,7 +512,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
               {isUploading && (
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-[11px] text-slate-300 font-bold">
-                    <span>A processar vídeo...</span>
+                    <span>{mt.hvUploadingBtn}</span>
                     <span>{uploadProgress}%</span>
                   </div>
                   <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
@@ -516,14 +527,14 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
               {/* Direct URL Alternative */}
               <div className="space-y-2 pt-2 border-t border-white/5">
                 <label className="block text-xs font-bold text-slate-300">
-                  Ou cole um link direto de vídeo (URL .mp4 / .webm):
+                  {ms.vidDirectUrlLabel}
                 </label>
                 <div className="relative">
                   <input
                     type="url"
                     value={videoUrlInput}
                     onChange={(e) => setVideoUrlInput(e.target.value)}
-                    placeholder="https://exemplo.com/meu-video-hero.mp4"
+                    placeholder={mt.hvUrlPlaceholder}
                     className="w-full px-4 py-3 bg-slate-950/80 border border-white/10 rounded-xl text-xs font-bold text-white outline-none focus:border-blue-500 transition-all font-mono"
                   />
                   {videoUrlInput && (
@@ -532,7 +543,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                       onClick={() => { setVideoUrlInput(''); setFileName(null); }}
                       className="absolute inset-y-0 right-2 px-2.5 my-1.5 bg-white/10 hover:bg-white/20 text-slate-300 rounded-lg text-[10px] font-black uppercase"
                     >
-                      Limpar
+                      {mt.hvRemoveBtn}
                     </button>
                   )}
                 </div>
@@ -541,13 +552,13 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
               {/* Video Title */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-300">
-                  Título da Apresentação:
+                  {ms.vidTitleLabel}
                 </label>
                 <input
                   type="text"
                   value={videoTitle}
                   onChange={(e) => setVideoTitle(e.target.value)}
-                  placeholder="Ex: Conheça o Átrios Build em 1 Minuto"
+                  placeholder={ms.vidTitlePlaceholder}
                   className="w-full px-4 py-3 bg-slate-950/80 border border-white/10 rounded-xl text-xs font-bold text-white outline-none focus:border-blue-500 transition-all"
                 />
               </div>
@@ -559,15 +570,15 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
             <div className="bg-white/5 border border-white/10 p-6 rounded-[2rem] space-y-4 shadow-xl animate-in fade-in">
               <h3 className="text-sm font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <Sliders size={16} className="text-amber-400" />
-                3. Opções de Reprodução e Controlos
+                {ms.vidPlaybackHeader}
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* Autoplay */}
                 <label className="flex items-center justify-between p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
                   <div className="space-y-0.5">
-                    <span className="text-xs font-black text-white uppercase block">Reprodução Automática</span>
-                    <span className="text-[10px] text-slate-400 block">Inicia ao carregar a página</span>
+                    <span className="text-xs font-black text-white uppercase block">{ms.vidAutoplay}</span>
+                    <span className="text-[10px] text-slate-400 block">{ms.vidAutoplaySub}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -582,9 +593,9 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                   <div className="space-y-0.5">
                     <span className="text-xs font-black text-white uppercase block flex items-center gap-1.5">
                       {muted ? <VolumeX size={13} className="text-slate-400" /> : <Volume2 size={13} className="text-amber-400" />}
-                      Áudio Inicial Mudo
+                      {ms.vidMuted}
                     </span>
-                    <span className="text-[10px] text-slate-400 block">Exigido pelos navegadores p/ autoplay</span>
+                    <span className="text-[10px] text-slate-400 block">{ms.vidMutedSub}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -598,9 +609,9 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                 <label className="flex items-center justify-between p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
                   <div className="space-y-0.5">
                     <span className="text-xs font-black text-white uppercase block flex items-center gap-1.5">
-                      <Repeat size={13} className="text-slate-400" /> Repetição Contínua (Loop)
+                      <Repeat size={13} className="text-slate-400" /> {ms.vidLoop}
                     </span>
-                    <span className="text-[10px] text-slate-400 block">Reinicia após terminar</span>
+                    <span className="text-[10px] text-slate-400 block">{ms.vidLoopSub}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -613,8 +624,8 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                 {/* Show Controls */}
                 <label className="flex items-center justify-between p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
                   <div className="space-y-0.5">
-                    <span className="text-xs font-black text-white uppercase block">Mostrar Barra de Controlos</span>
-                    <span className="text-[10px] text-slate-400 block">Permite pausar e ajustar volume</span>
+                    <span className="text-xs font-black text-white uppercase block">{ms.vidControls}</span>
+                    <span className="text-[10px] text-slate-400 block">{ms.vidControlsSub}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -637,12 +648,12 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
               {isSaving ? (
                 <>
                   <RefreshCw size={18} className="animate-spin" />
-                  <span>A Guardar e Publicar...</span>
+                  <span>{mt.hvSavingBtn}</span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 size={18} />
-                  <span>Guardar e Publicar na Landing Page</span>
+                  <span>{mt.hvSaveBtn}</span>
                 </>
               )}
             </button>
@@ -657,11 +668,11 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
               <div className="flex items-center gap-2">
                 <Eye size={16} className="text-amber-400" />
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-300">
-                  Pré-visualização em Tempo Real
+                  {ms.vidPreviewLabel}
                 </h3>
               </div>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/10 text-slate-400">
-                Moldura Hero Laptop
+                {ms.vidPreviewLaptopBadge}
               </span>
             </div>
 
@@ -687,7 +698,7 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                     <iframe
                       className="w-full h-full border-0"
                       src={`https://www.youtube.com/embed/${detectedYouTubeId}?autoplay=${autoPlay ? 1 : 0}&mute=${muted ? 1 : 0}&loop=${loop ? 1 : 0}&playlist=${detectedYouTubeId}&controls=${showControls ? 1 : 0}&rel=0&modestbranding=1`}
-                      title={videoTitle || "Demonstração Átrios Build"}
+                      title={videoTitle || ms.vidTitlePlaceholder}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                       allowFullScreen
                     />
@@ -696,8 +707,8 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                       <div className="w-12 h-12 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center mx-auto">
                         <Youtube size={24} />
                       </div>
-                      <p className="text-xs font-bold text-slate-300">Aguardando link válido do YouTube</p>
-                      <p className="text-[10px] text-slate-500">Insira a URL no campo à esquerda</p>
+                      <p className="text-xs font-bold text-slate-300">{ms.vidWaitingYt}</p>
+                      <p className="text-[10px] text-slate-500">{ms.vidEnterUrlLeft}</p>
                     </div>
                   )
                 ) : selectedType === 'upload' ? (
@@ -716,8 +727,8 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                       <div className="w-12 h-12 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center mx-auto">
                         <Upload size={24} />
                       </div>
-                      <p className="text-xs font-bold text-slate-300">Nenhum vídeo carregado</p>
-                      <p className="text-[10px] text-slate-500">Faça upload ou cole um link direto</p>
+                      <p className="text-xs font-bold text-slate-300">{mt.hvNoVideo}</p>
+                      <p className="text-[10px] text-slate-500">{ms.vidUploadOrPasteHint}</p>
                     </div>
                   )
                 ) : (
@@ -725,26 +736,26 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
                   <div className="w-full h-full bg-white p-3 text-slate-900 flex flex-col justify-between text-left select-none">
                     <div className="flex justify-between items-center border-b pb-1.5">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-black uppercase text-slate-900">ORÇAMENTO #2026-084</span>
-                        <span className="px-1.5 py-0.2 bg-amber-100 text-amber-800 text-[8px] font-black rounded">PENDENTE</span>
+                        <span className="text-[10px] font-black uppercase text-slate-900">{ms.vidDemoQuote}</span>
+                        <span className="px-1.5 py-0.2 bg-amber-100 text-amber-800 text-[8px] font-black rounded">{ms.vidDemoPending}</span>
                       </div>
                       <span className="text-[10px] font-black text-amber-600">6.840,00 €</span>
                     </div>
 
                     <div className="space-y-1 my-1">
                       <div className="bg-slate-50 p-1.5 rounded-md border border-slate-100 flex justify-between text-[9px]">
-                        <span className="font-bold text-slate-700">Materiais & Insumos</span>
+                        <span className="font-bold text-slate-700">{ms.vidDemoMaterials}</span>
                         <span className="font-mono font-bold text-slate-900">916,00 €</span>
                       </div>
                       <div className="bg-slate-50 p-1.5 rounded-md border border-slate-100 flex justify-between text-[9px]">
-                        <span className="font-bold text-slate-700">Mão de Obra Especializada</span>
+                        <span className="font-bold text-slate-700">{ms.vidDemoLabor}</span>
                         <span className="font-mono font-bold text-slate-900">1.660,00 €</span>
                       </div>
                     </div>
 
                     <div className="flex justify-between items-center pt-1 border-t text-[8px] text-slate-400">
-                      <span>IVA incluído (23%)</span>
-                      <span className="px-2 py-0.5 bg-slate-900 text-white rounded font-bold text-[8px]">PDF Pronto</span>
+                      <span>{ms.vidDemoVat}</span>
+                      <span className="px-2 py-0.5 bg-slate-900 text-white rounded font-bold text-[8px]">{ms.vidDemoPdf}</span>
                     </div>
                   </div>
                 )}
@@ -753,8 +764,8 @@ export const MasterHeroVideoSettings: React.FC<MasterHeroVideoSettingsProps> = (
             </div>
 
             <div className="mt-4 p-4 rounded-xl bg-white/5 border border-white/5 text-[11px] text-slate-400 leading-relaxed">
-              <strong className="text-slate-200 block mb-1">💡 Dica de Apresentação:</strong>
-              Ao configurar um vídeo do YouTube ou upload, os visitantes da landing page verão imediatamente o player rodando com alta nitidez dentro do mockup do Hero.
+              <strong className="text-slate-200 block mb-1">{ms.vidTipTitle}</strong>
+              {ms.vidTipHeroDesc}
             </div>
           </div>
         </div>

@@ -136,6 +136,7 @@ import { MasterIntroBannersSettings } from './MasterIntroBannersSettings';
 import { MasterBackupManager } from './MasterBackupManager';
 import { MasterAppUpdateManager } from './MasterAppUpdateManager';
 import { getAffiliateStrings } from './affiliateTranslations';
+import { getMasterStrings } from './masterTranslations';
 import { registerPushSubscription, triggerInAppPush, triggerPushNotificationSubmit } from '../services/pushService';
 import { getAuthHeaders, getAuthEmail } from '../services/authSession';
 
@@ -188,6 +189,7 @@ interface MasterPanelProps {
 const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleChange }) => {
   const t = translations[locale];
   const at = useMemo(() => getAffiliateStrings(locale), [locale]);
+  const mt = useMemo(() => getMasterStrings(locale), [locale]);
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
   const [isSyncing, setIsSyncing] = useState(false);
@@ -330,7 +332,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
   const requestPushPermission = async () => {
     if (!('Notification' in window)) {
-      alert('O seu telemóvel ou navegador não suporta notificações nativas.');
+      alert(mt.pushNotSupported);
       return;
     }
     const perm = await Notification.requestPermission();
@@ -346,7 +348,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       );
       await registerMasterPushSubscription(localeRef.current);
     } else if (perm === 'denied') {
-      alert('As notificações foram negadas. Se desejar receber avisos de cadastro, por favor ative-as nas definições de segurança do seu telemóvel ou navegador.');
+      alert(mt.pushDeniedAlert);
     }
   };
 
@@ -1521,7 +1523,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       status,
       companyId: job.companyId,
       specialty: job.specialty,
-      title: status === 'adjustment_requested' ? 'Solicitar Ajuste na Vaga' : 'Desaprovar Vaga de Trabalho'
+      title: status === 'adjustment_requested' ? mt.jobModalAdjustTitle : mt.jobModalRejectTitle
     });
     setJobFeedbackText(job.feedback || '');
   };
@@ -1553,11 +1555,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   };
 
   const handleDeleteJob = async (id: string) => {
-    if (!window.confirm("Excluir esta vaga de trabalho permanentemente?")) return;
+    if (!window.confirm(mt.deleteJobConfirm)) return;
     setJobOffers(prev => prev.filter(j => String(j.id) !== String(id)));
     const result = await deleteJobOffer(id);
     if (result.success) {
-      alert("Vaga excluída com sucesso!");
+      alert(mt.deleteJobSuccess);
     } else {
       const err = result.error;
       if (err?.code === '42501' || String(err?.message || '').includes('row-level security')) {
@@ -1671,7 +1673,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       case 'all_premium': return t.masterAudiencePremiumAll;
       case 'monthly_purchase': return t.masterAudienceMonthlyPurchase;
       case 'annual_purchase': return t.masterAudienceAnnualPurchase;
-      case 'landing': return 'Visitantes / Landing';
+      case 'landing': return mt.audLanding;
       default: return audience;
     }
   };
@@ -1811,7 +1813,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   };
 
   const handleClearChat = async (companyId: string) => {
-    if (!window.confirm(locale.startsWith('pt') ? "Tem certeza que deseja apagar todas as mensagens desta conversa?" : "Are you sure you want to clear all messages from this chat?")) return;
+    if (!window.confirm(mt.clearChatConfirm)) return;
     
     try {
       await supabase.from('messages').delete().eq('companyId', companyId);
@@ -1855,13 +1857,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
   const handleSendPush = () => {
     if (!pushTitle.trim() || !pushBody.trim()) {
-      alert(locale.startsWith('pt') ? 'Por favor, preencha o título e a mensagem!' : 'Please fill in both title and message!');
+      alert(mt.pushFillFields);
       return;
     }
 
     if (isScheduled) {
       if (!scheduledTime) {
-        alert(locale.startsWith('pt') ? 'Por favor, defina a data e a hora do agendamento!' : 'Please set the date and time for the schedule!');
+        alert(mt.pushSetScheduleTime);
         return;
       }
 
@@ -1888,18 +1890,18 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       .then(res => res.json())
       .then(data => {
         if (data.success) {
-          alert(locale.startsWith('pt') ? 'Notificação agendada com sucesso!' : 'Push notification scheduled successfully!');
+          alert(mt.pushScheduleSuccess);
           loadScheduledPushes();
           setPushTitle('');
           setPushBody('');
           setScheduledTime('');
         } else {
-          alert(locale.startsWith('pt') ? 'Erro ao agendar notificação.' : 'Failed to schedule push notification.');
+          alert(mt.pushScheduleError);
         }
       })
       .catch(err => {
         console.error('Error scheduling push:', err);
-        alert(locale.startsWith('pt') ? 'Erro de rede ao agendar.' : 'Network error scheduling push.');
+        alert(mt.pushScheduleNetError);
       });
       return;
     }
@@ -1948,11 +1950,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     setPushTitle('');
     setPushBody('');
     
-    alert(locale.startsWith('pt') ? 'Notificação enviada com sucesso em tempo real com logotipo!' : 'Push notification successfully sent in real-time with logo!');
+    alert(mt.pushSentSuccess);
   };
 
   const handleDeletePushHistory = (id: string) => {
-    if (confirm(locale.startsWith('pt') ? 'Tem a certeza que deseja excluir esta notificação do histórico?' : 'Are you sure you want to delete this notification from history?')) {
+    if (confirm(mt.deleteHistoryConfirm)) {
       const updated = pushHistory.filter(h => h.id !== id);
       setPushHistory(updated);
       safeSetItem('atrios_push_history', JSON.stringify(updated));
@@ -1960,7 +1962,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   };
 
   const handleCancelScheduledPush = (id: string) => {
-    if (confirm(locale.startsWith('pt') ? 'Tem a certeza que deseja cancelar este agendamento?' : 'Are you sure you want to cancel this scheduled push?')) {
+    if (confirm(mt.cancelScheduleConfirm)) {
       fetch(`/api/push/scheduled/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: getAuthHeaders()
@@ -1968,22 +1970,22 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       .then(res => res.json())
       .then(data => {
         if (data.success) {
-          alert(locale.startsWith('pt') ? 'Agendamento cancelado com sucesso!' : 'Scheduled push cancelled successfully!');
+          alert(mt.pushScheduleCancelled);
           loadScheduledPushes();
         } else {
-          alert(locale.startsWith('pt') ? 'Erro ao cancelar agendamento.' : 'Failed to cancel schedule.');
+          alert(mt.pushScheduleCancelError);
         }
       })
       .catch(err => {
         console.error('Error deleting schedule:', err);
-        alert(locale.startsWith('pt') ? 'Erro de rede ao cancelar agendamento.' : 'Network error cancelling schedule.');
+        alert(mt.pushScheduleCancelNetError);
       });
     }
   };
 
   const handleTestLocalPush = () => {
     if (!pushTitle.trim() || !pushBody.trim()) {
-      alert(locale.startsWith('pt') ? 'Por favor, insira o título de teste e a mensagem!' : 'Please enter active title and message to test!');
+      alert(mt.pushTestFillFields);
       return;
     }
     triggerPushNotificationSubmit(pushTitle, pushBody, {
@@ -2128,9 +2130,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const toggleBlock = async (company: Company) => {
     const willBlock = !company.isBlocked;
     const label = company.name || company.email || company.id;
-    const confirmMsg = willBlock
-      ? `Tem a certeza que deseja SUSPENDER a conta de "${label}"?\n\nO utilizador ficará impedido de aceder à conta até ser reativado.`
-      : `Deseja REATIVAR a conta de "${label}"?`;
+    const confirmMsg = (willBlock ? mt.confirmBlockMsg : mt.confirmReactivateMsg).replace('{name}', label);
     if (!window.confirm(confirmMsg)) return;
 
     const updated = { ...company, isBlocked: willBlock };
@@ -2201,9 +2201,9 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       loadData();
       setShowResetPassModal(null);
       setNewPassValue('');
-      alert("Senha alterada com sucesso!");
+      alert(mt.passChangedSuccess);
     } catch {
-      alert("Erro de rede ao alterar a senha.");
+      alert(mt.passChangeNetError);
     }
   };
 
@@ -2276,7 +2276,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       });
       setShowDurationModal(null);
       await loadData();
-      alert(`Plano de ${company.name} revertido para Grátis (Bloqueado).`);
+      alert(mt.revertFreeAlert.replace('{name}', company.name || ''));
       return;
     }
 
@@ -2342,7 +2342,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     });
     setShowDurationModal(null);
     await loadData();
-    alert(`Plano/Período ativado para ${company.name} por ${minutes === 2 ? '2 Minutos (Teste Rápido)' : Math.round(minutes / (24 * 60)) + ' Dias'}.${currentCanEdit ? '' : ' (Os dados sensíveis permanecem bloqueados até liberação explícita.)'}`);
+    const durText = minutes === 2 ? mt.twoMinUnit : `${Math.round(minutes / (24 * 60))} ${mt.daysUnit}`;
+    alert(mt.planActivatedAlert.replace('{name}', company.name || '').replace('{dur}', durText));
   };
 
   const handleDeleteUser = (id: string, name: string) => {
@@ -2389,19 +2390,19 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   };
 
   const handleDeleteOrder = async (orderId: string) => {
-    if (!window.confirm("Tem certeza que deseja excluir esta solicitação de orçamento?")) return;
+    if (!window.confirm(mt.deleteOrderConfirm)) return;
     
     try {
       const success = await deleteStoreOrder(orderId);
       if (success) {
         setStoreOrders(prev => prev.filter(o => o.id !== orderId));
-        alert("Solicitação excluída com sucesso!");
+        alert(mt.deleteOrderSuccess);
       } else {
-        alert("Erro ao excluir solicitação.");
+        alert(mt.deleteOrderError);
       }
     } catch (err) {
       console.error('Error deleting order:', err);
-      alert("Erro ao excluir solicitação.");
+      alert(mt.deleteOrderError);
     }
   };
 
@@ -2443,7 +2444,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 500000) {
-        alert('A imagem é muito grande! Por favor, use uma imagem com menos de 500KB.');
+        alert(mt.imgTooLarge500);
         return;
       }
       const reader = new FileReader();
@@ -2462,7 +2463,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       
       filesToProcess.forEach((file: any) => {
         if (file.size > 500000) {
-          alert(`A imagem ${file.name} é muito grande! Máximo 500KB.`);
+          alert(mt.imgTooLarge500);
           return;
         }
         const reader = new FileReader();
@@ -2550,7 +2551,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   };
 
   const handleDeleteProduct = async (id: string) => {
-    if (confirm('Tem certeza que deseja excluir este produto?')) {
+    if (confirm(mt.deleteProductConfirm)) {
       await deleteProduct(id);
       loadData();
     }
@@ -2822,8 +2823,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       return {
         isOnline: false,
         lastSeenMs: 0,
-        label: 'Offline',
-        detail: 'Sem registo',
+        label: mt.offlineLabel,
+        detail: mt.noRecord,
         badgeColor: 'bg-slate-800/80 text-slate-400 border border-slate-700/50',
         dotColor: 'bg-slate-600'
       };
@@ -2873,8 +2874,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       return {
         isOnline: true,
         lastSeenMs: timeMs || Date.now(),
-        label: 'Online',
-        detail: 'Ativo agora',
+        label: mt.onlineLabel,
+        detail: mt.activeNow,
         badgeColor: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40',
         dotColor: 'bg-emerald-500 shadow-[0_0_8px_#10b981]'
       };
@@ -2884,8 +2885,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       return {
         isOnline: false,
         lastSeenMs: 0,
-        label: 'Offline',
-        detail: 'Nunca acedeu',
+        label: mt.offlineLabel,
+        detail: mt.neverAccessed,
         badgeColor: 'bg-slate-800/80 text-slate-400 border border-slate-700/50',
         dotColor: 'bg-slate-600'
       };
@@ -2903,8 +2904,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       return {
         isOnline: true,
         lastSeenMs: timeMs,
-        label: 'Online',
-        detail: 'Ativo agora',
+        label: mt.onlineLabel,
+        detail: mt.activeNow,
         badgeColor: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40',
         dotColor: 'bg-emerald-500 shadow-[0_0_8px_#10b981]'
       };
@@ -2912,23 +2913,23 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
     let detail = '';
     if (diffMinutes < 1) {
-      detail = 'Há 1 min';
+      detail = mt.ago1Min;
     } else if (diffMinutes < 60) {
-      detail = `Há ${diffMinutes} min`;
+      detail = mt.agoMins.replace('{n}', String(diffMinutes));
     } else if (diffHours < 24) {
-      detail = `Há ${diffHours} h`;
+      detail = mt.agoHours.replace('{n}', String(diffHours));
     } else if (diffDays === 1) {
-      detail = `Há 1 dia`;
+      detail = mt.ago1Day;
     } else if (diffDays < 30) {
-      detail = `Há ${diffDays} dias`;
+      detail = mt.agoDays.replace('{n}', String(diffDays));
     } else {
-      detail = `Há +30 dias`;
+      detail = mt.ago30PlusDays;
     }
 
     return {
       isOnline: false,
       lastSeenMs: timeMs,
-      label: 'Offline',
+      label: mt.offlineLabel,
       detail,
       badgeColor: 'bg-slate-800/80 text-slate-400 border border-slate-700/50',
       dotColor: 'bg-slate-500'
@@ -2975,8 +2976,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               <span className="w-2.5 h-2.5 rounded-full bg-amber-300 animate-ping" />
               <p className="font-black text-xs uppercase tracking-widest text-amber-200">
                 {pendingUnlockCompanies.length === 1 
-                  ? '1 Empresa Solicitou Desbloqueio' 
-                  : `${pendingUnlockCompanies.length} Empresas Solicitaram Desbloqueio`}
+                  ? mt.unlockAlertSingle 
+                  : `${pendingUnlockCompanies.length} ${mt.unlockAlertPlural}`}
               </p>
             </div>
             <p className="text-xs font-bold text-white/90 truncate max-w-[320px] sm:max-w-[450px]">
@@ -2988,7 +2989,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             className="px-5 py-2.5 bg-white text-slate-950 hover:bg-amber-300 rounded-2xl text-[11px] font-black uppercase tracking-widest transition-all shadow-xl active:scale-95 shrink-0 flex items-center gap-2"
           >
             <Key size={14} />
-            Desbloquear Agora
+            {mt.unlockBtnNow}
           </button>
         </div>
       )}
@@ -3029,12 +3030,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 <p className="text-slate-400 text-xs font-bold uppercase tracking-widest text-center mb-4">{t.masterTableIdCompany}: {showDurationModal.name}</p>
                 <div className="grid grid-cols-1 gap-2.5">
                   {[
-                    { label: '⚡ Teste Rápido (2 Minutos)', minutes: 2, isTest: true },
-                    { label: '7 Dias', minutes: 7 * 24 * 60 },
-                    { label: '14 Dias', minutes: 14 * 24 * 60 },
-                    { label: '30 Dias (1 Mês)', minutes: 30 * 24 * 60 },
-                    { label: '1 Ano', minutes: 365 * 24 * 60 },
-                    { label: '❌ Reverter para Plano Grátis (Bloquear)', minutes: 0, isReset: true }
+                    { label: mt.durationTest2Min, minutes: 2, isTest: true },
+                    { label: mt.duration7Days, minutes: 7 * 24 * 60 },
+                    { label: mt.duration14Days, minutes: 14 * 24 * 60 },
+                    { label: mt.duration30Days, minutes: 30 * 24 * 60 },
+                    { label: mt.duration1Year, minutes: 365 * 24 * 60 },
+                    { label: mt.durationRevertFree, minutes: 0, isReset: true }
                   ].map(opt => (
                     <button 
                       key={opt.minutes}
@@ -3075,7 +3076,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     type="text" 
                     value={newPassValue || ''} 
                     onChange={e => setNewPassValue(e.target.value)} 
-                    placeholder="Nova Senha" 
+                    placeholder={mt.newPassPlaceholder} 
                     className="w-full bg-white/5 border border-white/10 rounded-2xl px-6 py-4 text-sm font-bold outline-none"
                   />
                 </div>
@@ -3095,7 +3096,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
            <div className="bg-slate-900 w-full max-w-lg rounded-[3rem] border border-white/10 shadow-2xl overflow-hidden">
               <div className="p-8 border-b border-white/10 flex justify-between items-center bg-white/5">
                 <h2 className="text-xl font-black italic flex items-center gap-3 text-amber-500 uppercase">
-                  <FileText size={24} /> Notas Pessoais do Utilizador
+                  <FileText size={24} /> {mt.notesModalTitle}
                 </h2>
                 <button onClick={() => setShowNotesModal(null)} className="p-2 hover:bg-white/10 rounded-full transition-colors text-slate-400 hover:text-white">
                   <X size={24} />
@@ -3114,17 +3115,17 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 flex items-center gap-2">
-                    <span>Notas Privadas da Administração Master</span>
+                    <span>{mt.notesModalLabel}</span>
                   </label>
                   <textarea 
                     rows={6}
                     value={notesTextValue} 
                     onChange={e => setNotesTextValue(e.target.value)} 
-                    placeholder="Escreva aqui observações ou notas pessoais sobre este utilizador (ex: cliente preferencial, detalhes do projeto, acordos, etc)..." 
+                    placeholder={mt.notesPlaceholder} 
                     className="w-full bg-slate-950/80 border border-white/10 rounded-2xl p-4 text-xs font-medium text-white placeholder-slate-500 outline-none focus:border-amber-500/50 transition-colors leading-relaxed resize-none"
                   />
                   <p className="text-[10px] text-slate-500 italic ml-1">
-                    * Estas notas são <strong>privadas</strong> e visíveis apenas no Painel Master.
+                    {mt.notesPrivacyHint}
                   </p>
                 </div>
 
@@ -3133,7 +3134,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     type="submit" 
                     className="flex-1 py-4 bg-amber-500 text-slate-950 rounded-2xl font-black text-sm uppercase tracking-wider hover:bg-amber-400 transition-all shadow-xl shadow-amber-500/10 cursor-pointer"
                   >
-                    Guardar Nota
+                    {mt.saveNoteBtn}
                   </button>
                   <button 
                     type="button" 
@@ -3184,13 +3185,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
           }> = [
             {
               id: 'operations',
-              title: locale.startsWith('pt') ? 'Operação & Suporte' : 'Operations & Support',
+              title: mt.navGroupOperations,
               dotClass: 'bg-amber-400',
               items: [
                 { id: 'home', label: t.masterHomeTab, icon: LayoutDashboard },
                 {
                   id: 'client_requests',
-                  label: locale.startsWith('pt') ? 'Obras & Clientes' : 'Client Requests',
+                  label: mt.navClientRequests,
                   icon: Wrench,
                   badge: pendingClientRequestsCount,
                   badgeColor: 'red',
@@ -3211,7 +3212,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 },
                 {
                   id: 'jobs',
-                  label: locale.startsWith('pt') ? 'Vagas de Trabalho' : 'Job Offers',
+                  label: mt.navJobs,
                   icon: HardHat,
                   badge: pendingJobsCount,
                   badgeColor: 'amber',
@@ -3220,7 +3221,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             },
             {
               id: 'commerce',
-              title: locale.startsWith('pt') ? 'Loja & Comercial' : 'Store & Commerce',
+              title: mt.navGroupCommerce,
               dotClass: 'bg-emerald-400',
               items: [
                 { id: 'affiliates', label: at.masterTabLabel, icon: QrCode },
@@ -3231,28 +3232,28 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   badge: pendingStoreOrdersCount,
                   badgeColor: 'amber',
                 },
-                { id: 'products', label: locale.startsWith('pt') ? 'Produtos' : 'Products', icon: Package },
+                { id: 'products', label: mt.navProducts, icon: Package },
                 { id: 'coupons', label: t.masterCouponsTab, icon: Ticket },
               ],
             },
             {
               id: 'media',
-              title: locale.startsWith('pt') ? 'Comunicação & Mídia' : 'Comms & Media',
+              title: mt.navGroupMedia,
               dotClass: 'bg-blue-400',
               items: [
-                { id: 'push', label: locale.startsWith('pt') ? 'Disparar Push' : 'Send Push', icon: Smartphone },
+                { id: 'push', label: mt.navSendPush, icon: Smartphone },
                 { id: 'notifications', label: t.masterNotificationsTab, icon: Bell },
-                { id: 'banners', label: locale.startsWith('pt') ? 'Banners Tela Cheia' : 'Intro Banners', icon: Layers },
-                { id: 'hero_video', label: locale.startsWith('pt') ? 'Vídeos Landing' : 'Landing Videos', icon: Film },
+                { id: 'banners', label: mt.navBanners, icon: Layers },
+                { id: 'hero_video', label: mt.navHeroVideo, icon: Film },
               ],
             },
             {
               id: 'system',
-              title: locale.startsWith('pt') ? 'Sistema & Dados' : 'System & Data',
+              title: mt.navGroupSystem,
               dotClass: 'bg-slate-400',
               items: [
-                { id: 'app_update', label: locale.startsWith('pt') ? 'Atualizar App (OTA)' : 'App Update (OTA)', icon: RefreshCw },
-                { id: 'backup', label: locale.startsWith('pt') ? 'Backup Base de Dados' : 'Database Backup', icon: Database },
+                { id: 'app_update', label: mt.navAppUpdate, icon: RefreshCw },
+                { id: 'backup', label: mt.navBackup, icon: Database },
               ],
             },
           ];
@@ -3323,7 +3324,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Menu size={18} className="text-amber-400 shrink-0" />
                     <span className="text-[11px] font-black uppercase tracking-widest text-slate-400 shrink-0">
-                      {locale.startsWith('pt') ? 'Menu:' : 'Menu:'}
+                      {mt.menuLabel}
                     </span>
                     <span className="text-xs font-black uppercase text-white truncate flex items-center gap-1.5">
                       <currentTabMeta.icon size={14} className="text-amber-400 shrink-0" />
@@ -3336,7 +3337,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     )}
                   </div>
                   <div className="flex items-center gap-1 text-[10px] font-black uppercase text-amber-400 shrink-0">
-                    <span>{mobileNavOpen ? (locale.startsWith('pt') ? 'Recolher' : 'Hide') : (locale.startsWith('pt') ? 'Abrir' : 'Open')}</span>
+                    <span>{mobileNavOpen ? mt.menuHide : mt.menuOpen}</span>
                     {mobileNavOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                   </div>
                 </button>
@@ -3408,11 +3409,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="px-3.5 py-1 rounded-full bg-red-600 text-white text-[11px] font-black uppercase tracking-wider animate-pulse border border-amber-300 shadow-md">
-                        🚨 {pendingUnlockCompanies.length} SOLICITAÇÃO(ÕES) DE DESBLOQUEIO PENDENTE(S)
+                        🚨 {pendingUnlockCompanies.length} {mt.pendingUnlockBannerBadge}
                       </span>
                     </div>
                     <h3 className="text-xl font-black text-white italic tracking-tight mt-1">
-                      Atenção: Os utilizadores abaixo solicitaram desbloqueio para editar dados nas Definições:
+                      {mt.pendingUnlockBannerTitle}
                     </h3>
                   </div>
                 </div>
@@ -3420,7 +3421,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   onClick={() => selectMasterTab('users')}
                   className="px-5 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all border border-white/20 shrink-0"
                 >
-                  Ver Tabela de Utilizadores →
+                  {mt.viewUsersTableBtn}
                 </button>
               </div>
 
@@ -3431,7 +3432,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <span className="font-black text-base text-amber-300 truncate">{c.name}</span>
                         <span className="shrink-0 px-2 py-0.5 rounded-full bg-red-500/30 text-red-300 border border-red-500/40 text-[9px] font-black uppercase animate-pulse">
-                          🔑 PENDENTE
+                          🔑 {mt.pendingStatusBadge}
                         </span>
                       </div>
                       <p className="text-xs text-slate-300 font-bold truncate">{c.email}</p>
@@ -3443,12 +3444,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         onClick={() => toggleUnlock(c)}
                         className="flex-1 py-3 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-emerald-500/30 active:scale-95 transition-all flex items-center justify-center gap-2"
                       >
-                        <Unlock size={14} /> DESBLOQUEAR AGORA
+                        <Unlock size={14} /> {mt.unlockNowBtn}
                       </button>
                       <button
                         onClick={() => selectChat(c.id)}
                         className="p-3 bg-blue-500/20 hover:bg-blue-500 text-blue-300 hover:text-white rounded-xl font-black text-xs transition-all border border-blue-500/30"
-                        title="Enviar Mensagem ao Utilizador"
+                        title={mt.sendMessageTooltip}
                       >
                         <MessageSquare size={16} />
                       </button>
@@ -3475,8 +3476,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         <Wrench size={22} />
                       </div>
                       <div>
-                        <p className="text-xs font-black uppercase text-amber-400">Obras & Clientes</p>
-                        <p className="text-sm font-black text-white">Pedidos Pendentes</p>
+                        <p className="text-xs font-black uppercase text-amber-400">{mt.quickClientRequestsTitle}</p>
+                        <p className="text-sm font-black text-white">{mt.quickClientRequestsSub}</p>
                       </div>
                     </div>
                     <span className="px-3.5 py-1.5 rounded-full bg-red-600 text-white font-black text-xs border border-red-400 shadow-md animate-pulse">
@@ -3495,8 +3496,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         <MessageSquare size={22} />
                       </div>
                       <div>
-                        <p className="text-xs font-black uppercase text-blue-400">Mensagens</p>
-                        <p className="text-sm font-black text-white">Mensagens Não Lidas</p>
+                        <p className="text-xs font-black uppercase text-blue-400">{mt.quickMessagesTitle}</p>
+                        <p className="text-sm font-black text-white">{mt.quickMessagesSub}</p>
                       </div>
                     </div>
                     <span className="px-3.5 py-1.5 rounded-full bg-red-600 text-white font-black text-xs border border-red-400 shadow-md animate-pulse">
@@ -3515,8 +3516,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         <Users size={22} />
                       </div>
                       <div>
-                        <p className="text-xs font-black uppercase text-emerald-400">Utilizadores</p>
-                        <p className="text-sm font-black text-white">Novos / Pendentes</p>
+                        <p className="text-xs font-black uppercase text-emerald-400">{mt.quickUsersTitle}</p>
+                        <p className="text-sm font-black text-white">{mt.quickUsersSub}</p>
                       </div>
                     </div>
                     <span className="px-3.5 py-1.5 rounded-full bg-red-600 text-white font-black text-xs border border-red-400 shadow-md animate-pulse">
@@ -3629,7 +3630,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                         <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                       </span>
-                      {onlineCount} Online agora
+                      {onlineCount} {mt.onlineNowSuffix}
                     </span>
                   ) : null;
                 })()}
@@ -3639,7 +3640,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
                       <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-300"></span>
                     </span>
-                    +{pendingRequestsCount} Solicitação(ões) de Desbloqueio
+                    +{pendingRequestsCount} {mt.unlockRequestsSuffix}
                   </span>
                 )}
                 {recentNewUsersCount > 0 && (
@@ -3647,9 +3648,9 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     type="button"
                     onClick={markNewUsersAsSeen}
                     className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-black uppercase tracking-wider border border-emerald-500/30 cursor-pointer transition-colors"
-                    title="Ocultar aviso de novos utilizadores"
+                    title={mt.hideNewUsersTooltip}
                   >
-                    +{recentNewUsersCount} Novo(s) Registo(s)
+                    +{recentNewUsersCount} {mt.newSignupsSuffix}
                   </button>
                 )}
               </div>
@@ -3669,10 +3670,10 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
                   </span>
                   <Key size={18} className="text-amber-300 animate-bounce shrink-0" />
-                  <span>Atenção: {pendingRequestsCount} usuário(s) na lista abaixo solicitaram DESBLOQUEIO dos dados!</span>
+                  <span>{pendingRequestsCount} {mt.unlockAttentionBanner}</span>
                 </div>
                 <span className="text-[10px] bg-red-600 text-white font-black px-3 py-1 rounded-xl uppercase tracking-widest shadow-md">
-                  Ação Necessária 🚨
+                  {mt.actionRequiredBadge}
                 </span>
               </div>
             )}
@@ -3684,7 +3685,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   type="text" 
                   value={userSearchQuery} 
                   onChange={e => setUserSearchQuery(e.target.value)} 
-                  placeholder="Pesquisar por nome, email, ID ou notas pessoais..." 
+                  placeholder={mt.searchUsersPlaceholder} 
                   className="w-full bg-slate-950/60 border border-white/10 rounded-2xl pl-11 pr-4 py-3 text-xs font-bold text-white placeholder-slate-500 outline-none focus:border-amber-500/50 transition-colors"
                 />
               </div>
@@ -3693,7 +3694,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   onClick={() => setUserSearchQuery('')} 
                   className="text-xs font-black uppercase text-slate-400 hover:text-white px-3 py-2 bg-white/5 rounded-xl transition-all cursor-pointer"
                 >
-                  Limpar
+                  {mt.clearBtn}
                 </button>
               )}
             </div>
@@ -3704,7 +3705,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   <tr className="text-[10px] font-black text-slate-500 uppercase tracking-widest border-b border-white/5">
                     <th className="px-8 py-6">{t.masterTableIdCompany}</th>
                     <th className="px-8 py-6">{t.masterTableEmail}</th>
-                    <th className="px-8 py-6">Status Online</th>
+                    <th className="px-8 py-6">{mt.colOnlineStatus}</th>
                     <th className="px-8 py-6">{t.masterTablePlan}</th>
                     <th className="px-8 py-6">{t.masterTableStatus}</th>
                     <th className="px-8 py-6 text-right">{t.masterTableActions}</th>
@@ -3762,12 +3763,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                       <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
                                     </span>
                                     <Key size={12} className="animate-bounce shrink-0 text-amber-200" />
-                                    SOLICITOU DESBLOQUEIO
+                                    {mt.unlockRequestedBadge}
                                   </span>
                                 )}
                                 {!isUnlockReq && isNewUser && (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                    ✨ NOVO
+                                    ✨ {mt.newBadge}
                                   </span>
                                 )}
                               </div>
@@ -3779,7 +3780,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                     setNotesTextValue(user.masterNotes || '');
                                   }}
                                   className="mt-1 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[10px] font-semibold cursor-pointer hover:bg-amber-500/20 transition-all max-w-xs truncate"
-                                  title="Clique para editar nota pessoal"
+                                  title={mt.editNoteTooltip}
                                 >
                                   <FileText size={12} className="shrink-0 text-amber-400" />
                                   <span className="truncate">{user.masterNotes}</span>
@@ -3818,7 +3819,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                 <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-300"></span>
                               </span>
                               <Key size={12} className="animate-bounce text-amber-200 shrink-0" />
-                              SOLICITOU DESBLOQUEIO
+                              {mt.unlockRequestedBadge}
                             </span>
                           ) : (
                             <p className="text-xs font-black text-emerald-400 flex items-center gap-2">
@@ -3842,7 +3843,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500 hover:text-slate-950' 
                                     : 'bg-red-500/20 text-red-400 border border-red-500/40 hover:bg-red-500 hover:text-white'
                               }`} 
-                              title={isUnlockReq ? "Clique para Liberar Acesso ao Usuário" : user.canEditSensitiveData ? "Clique para Bloquear Acesso" : "Clique para Desbloquear Acesso"}
+                              title={isUnlockReq ? mt.unlockTooltipReq : user.canEditSensitiveData ? mt.unlockTooltipLock : mt.unlockTooltipUnlock}
                             >
                               {isUnlockReq && (
                                 <>
@@ -3854,7 +3855,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                 </>
                               )}
                               <Key size={16} className={isUnlockReq ? "animate-bounce text-amber-200 shrink-0" : ""} />
-                              <span className="relative z-10">{isUnlockReq ? "LIBERAR ACESSO (SOLICITADO) 🔑" : user.canEditSensitiveData ? "DESBLOQUEADO" : "BLOQUEADO"}</span>
+                              <span className="relative z-10">{isUnlockReq ? mt.releaseAccessRequested : user.canEditSensitiveData ? mt.unlockedLabel : mt.lockedLabel}</span>
                             </button>
                             <button 
                               onClick={() => setShowDurationModal(user)} 
@@ -3863,7 +3864,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                   ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500 hover:text-slate-950 border border-amber-500/30' 
                                   : 'bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white'
                               }`} 
-                              title={user.plan !== PlanType.FREE ? "Gerir Período / Alterar Plano (Raio ⚡)" : t.masterUpgradeUser}
+                              title={user.plan !== PlanType.FREE ? mt.managePlanTooltip : t.masterUpgradeUser}
                             >
                               <Zap size={18} />
                             </button>
@@ -3877,7 +3878,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                   ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold shadow-lg shadow-amber-500/20' 
                                   : 'bg-white/5 text-slate-400 hover:text-amber-500'
                               }`} 
-                              title={user.masterNotes && user.masterNotes.trim() ? "Notas Pessoais (Com Nota)" : "Adicionar Notas Pessoais"}
+                              title={user.masterNotes && user.masterNotes.trim() ? mt.notesWithNoteTooltip : mt.addNotesTooltip}
                             >
                               <FileText size={18} />
                               {user.masterNotes && user.masterNotes.trim() && (
@@ -3951,7 +3952,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       type="text"
                       value={chatUserSearch}
                       onChange={e => setChatUserSearch(e.target.value)}
-                      placeholder={locale.startsWith('pt') ? 'Pesquisar utilizador...' : 'Search user...'}
+                      placeholder={mt.searchUserPlaceholder}
                       className="w-full min-w-0 bg-white/5 border border-white/10 focus:border-amber-500/60 rounded-xl pl-8 pr-8 py-2 text-xs font-bold text-white placeholder:text-slate-500 outline-none transition-colors"
                     />
                     {chatUserSearch && (
@@ -3959,7 +3960,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         type="button"
                         onClick={() => setChatUserSearch('')}
                         className="absolute right-2.5 text-slate-400 hover:text-white cursor-pointer"
-                        aria-label="Clear search"
+                        aria-label={mt.clearBtn}
                       >
                         <X size={14} />
                       </button>
@@ -3970,7 +3971,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar divide-y divide-white/5">
                   {orderedCompanies.length === 0 ? (
                     <div className="p-8 text-center text-xs font-bold uppercase text-slate-500">
-                      {locale.startsWith('pt') ? 'Nenhum utilizador encontrado' : 'No users found'}
+                      {mt.noUsersFound}
                     </div>
                   ) : (
                     orderedCompanies.map(comp => {
@@ -3998,14 +3999,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             <div className="flex items-center justify-between gap-1.5">
                               <p className="font-black text-sm truncate text-white">{comp.name}</p>
                               {comp.unlockRequested && (
-                                <span className="shrink-0 text-[8px] font-black uppercase bg-red-500 text-white px-1.5 py-0.5 rounded" title="Solicitou Desbloqueio">
+                                <span className="shrink-0 text-[8px] font-black uppercase bg-red-500 text-white px-1.5 py-0.5 rounded" title={mt.unlockRequestedBadge}>
                                   🔑
                                 </span>
                               )}
                             </div>
                             <p className="text-[11px] text-slate-400 truncate mt-0.5 flex items-center gap-1.5">
                               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-                              <span className="truncate">{status.isOnline ? 'Online agora' : status.detail}</span>
+                              <span className="truncate">{status.isOnline ? mt.onlineNowSuffix : status.detail}</span>
                             </p>
                           </div>
                           {unread > 0 && (
@@ -4036,7 +4037,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           className="lg:hidden shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-black uppercase cursor-pointer transition-colors"
                         >
                           <ArrowLeft size={15} />
-                          <span>{locale.startsWith('pt') ? 'Utilizadores' : 'Users'}</span>
+                          <span>{mt.usersBackBtn}</span>
                         </button>
 
                         {(() => {
@@ -4053,7 +4054,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                 <p className="font-black italic text-sm truncate text-white">{activeComp.name}</p>
                                 <p className="text-[10px] font-bold text-slate-400 flex items-center gap-1 mt-0.5 truncate">
                                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-                                  <span className="truncate">{status.isOnline ? 'Online agora' : status.detail}</span>
+                                  <span className="truncate">{status.isOnline ? mt.onlineNowSuffix : status.detail}</span>
                                 </p>
                               </div>
                             </>
@@ -4063,7 +4064,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
                       <div className="flex items-center gap-2 shrink-0 max-w-full">
                         <select
-                          aria-label={locale.startsWith('pt') ? 'Trocar utilizador' : 'Switch user'}
+                          aria-label={mt.switchUserLabel}
                           value={selectedCompanyId}
                           onChange={(e) => {
                             if (e.target.value) selectChat(e.target.value);
@@ -4091,11 +4092,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-md'
                               : 'bg-white/10 text-slate-300 hover:text-white hover:bg-white/20'
                           }`}
-                          title="Ver / Editar Notas Pessoais deste utilizador"
+                          title={mt.editNoteTooltip}
                         >
                           <FileText size={15} />
                           <span className="hidden sm:inline">
-                            {activeComp.masterNotes && activeComp.masterNotes.trim() ? 'Notas 📝' : '+ Nota'}
+                            {activeComp.masterNotes && activeComp.masterNotes.trim() ? mt.notesBtnLabel : mt.addNoteBtnLabel}
                           </span>
                         </button>
 
@@ -4103,7 +4104,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           type="button"
                           onClick={() => handleClearChat(activeComp.id)}
                           className="p-2 rounded-xl bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-white/10 transition-colors cursor-pointer shrink-0"
-                          title={locale.startsWith('pt') ? 'Limpar conversa' : 'Clear chat'}
+                          title={mt.clearChatTooltip}
                         >
                           <Trash2 size={15} />
                         </button>
@@ -4185,7 +4186,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 {pendingStoreOrdersCount > 0 && (
                   <span className="ml-2 px-3 py-1 bg-amber-500/20 text-amber-400 border border-amber-500/40 rounded-full text-xs font-black animate-pulse flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-                    +{pendingStoreOrdersCount} Pendentes
+                    +{pendingStoreOrdersCount} {mt.pendingSuffix}
                   </span>
                 )}
               </h2>
@@ -4193,7 +4194,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 onClick={() => loadData()}
                 className="p-3 bg-white/5 text-amber-500 rounded-2xl hover:bg-white/10 transition-all flex items-center gap-2 text-xs font-black uppercase tracking-widest"
               >
-                <TrendingUp size={18} className="rotate-90" /> Atualizar
+                <TrendingUp size={18} className="rotate-90" /> {mt.refreshBtn}
               </button>
             </div>
             <div className="overflow-x-auto">
@@ -4201,14 +4202,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 <thead>
                   <tr className="text-[10px] font-black text-slate-500 uppercase tracking-widest border-b border-white/5">
                     <th className="px-8 py-6">{t.masterTableIdCompany}</th>
-                    <th className="px-8 py-6">Produto</th>
-                    <th className="px-8 py-6">Qtd</th>
-                    <th className="px-8 py-6">Personalização</th>
-                    <th className="px-8 py-6">Imagem</th>
-                    <th className="px-8 py-6">Status</th>
-                    <th className="px-8 py-6">Observações</th>
-                    <th className="px-8 py-6 text-center">Excluir</th>
-                    <th className="px-8 py-6 text-right">Ações</th>
+                    <th className="px-8 py-6">{mt.colProduct}</th>
+                    <th className="px-8 py-6">{mt.colQty}</th>
+                    <th className="px-8 py-6">{mt.colCustom}</th>
+                    <th className="px-8 py-6">{mt.colImage}</th>
+                    <th className="px-8 py-6">{mt.colStatus}</th>
+                    <th className="px-8 py-6">{mt.colNotes}</th>
+                    <th className="px-8 py-6 text-center">{mt.colDelete}</th>
+                    <th className="px-8 py-6 text-right">{mt.colActions}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
@@ -4222,7 +4223,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               {company?.name?.charAt(0) || '?'}
                             </div>
                             <div>
-                              <p className="font-black text-sm">{company?.name || 'Desconhecido'}</p>
+                              <p className="font-black text-sm">{company?.name || mt.unknownUser}</p>
                               <p className="text-[9px] font-bold text-slate-500 uppercase tracking-tighter">ID: {order.companyId}</p>
                             </div>
                           </div>
@@ -4258,7 +4259,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             order.status === 'processing' ? 'border-blue-500/50 text-blue-500' :
                             'border-emerald-500/50 text-emerald-500'
                           }`}>
-                            {order.status}
+                            {order.status === 'pending' ? mt.statusPending : order.status === 'processing' ? mt.statusProcessing : mt.statusCompleted}
                           </span>
                         </td>
                         <td className="px-8 py-6">
@@ -4270,7 +4271,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           <button 
                             onClick={() => handleDeleteOrder(order.id)}
                             className="p-2 text-slate-500 hover:text-red-500 transition-colors"
-                            title="Excluir Solicitação"
+                            title={mt.deleteOrderTooltip}
                           >
                             <Trash2 size={16} />
                           </button>
@@ -4282,9 +4283,9 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               onChange={(e) => updateOrderStatus(order.id, e.target.value as any)}
                               className="bg-slate-900 border border-white/10 rounded-lg px-2 py-1 text-[10px] font-black uppercase outline-none focus:border-amber-500"
                             >
-                              <option value="pending">Pendente</option>
-                              <option value="processing">Processando</option>
-                              <option value="completed">Concluído</option>
+                              <option value="pending">{mt.statusPending}</option>
+                              <option value="processing">{mt.statusProcessing}</option>
+                              <option value="completed">{mt.statusCompleted}</option>
                             </select>
                           </div>
                         </td>
@@ -4296,7 +4297,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               {storeOrders.length === 0 && (
                 <div className="p-20 text-center">
                   <ShoppingBag size={48} className="mx-auto text-slate-700 mb-4" />
-                  <p className="text-slate-500 font-black uppercase text-xs tracking-widest">Nenhum pedido encontrado</p>
+                  <p className="text-slate-500 font-black uppercase text-xs tracking-widest">{mt.noOrdersFound}</p>
                 </div>
               )}
             </div>
@@ -4333,7 +4334,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 <div className="absolute -top-24 -right-24 w-48 h-48 bg-amber-500/10 blur-[80px] rounded-full group-hover:bg-amber-500/20 transition-all duration-700" />
                 
                 <h2 className="text-2xl font-black italic flex items-center gap-3 text-amber-500 uppercase">
-                  <Smartphone size={28} /> Notificações no Telemóvel
+                  <Smartphone size={28} /> {mt.mobileNotifTitle}
                 </h2>
                 
                 <div className="space-y-6">
@@ -4342,23 +4343,23 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       <img src="/favicon.svg" alt="App Logo" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
                     </div>
                     <div>
-                      <h3 className="font-extrabold text-sm text-slate-200">Alertas em Tempo Real com Logotipo</h3>
+                      <h3 className="font-extrabold text-sm text-slate-200">{mt.mobileNotifSub}</h3>
                       <p className="text-xs text-slate-400 mt-1">
-                        Receba notificações diretamente na tela de bloqueio do seu telemóvel quando houver novos cadastros e mensagens de suporte com o logotipo oficial do Átrios.
+                        {mt.mobileNotifDesc}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between py-4 border-y border-white/5">
-                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Estado das Permissões</span>
+                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{mt.mobilePermStatus}</span>
                     <span className={`px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-tight ${
                       pushPermission === 'granted' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 
                       pushPermission === 'denied' ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20' : 
                       'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                     }`}>
-                      {pushPermission === 'granted' ? 'Ativo ✅' : 
-                       pushPermission === 'denied' ? 'Bloqueado ⚠️' : 
-                       'Não Configurado 🔔'}
+                      {pushPermission === 'granted' ? mt.permActive : 
+                       pushPermission === 'denied' ? mt.permBlocked : 
+                       mt.permUnset}
                     </span>
                   </div>
 
@@ -4367,7 +4368,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       onClick={requestPushPermission}
                       className="py-4 bg-amber-500 text-slate-950 rounded-2xl font-black text-xs uppercase hover:bg-amber-400 flex items-center justify-center gap-2 tracking-widest transition-all shadow-lg active:scale-95"
                     >
-                      <Smartphone size={16} /> Ativar no Telemóvel
+                      <Smartphone size={16} /> {mt.activateMobileBtn}
                     </button>
                     <button
                       onClick={testPushNotification}
@@ -4378,13 +4379,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           : 'bg-white/5 border border-transparent text-slate-600 cursor-not-allowed'
                       }`}
                     >
-                      <Zap size={16} /> Testar Notificação
+                      <Zap size={16} /> {mt.testNotifBtn}
                     </button>
                   </div>
 
                   {pushPermission !== 'granted' && (
                     <p className="text-[10px] text-slate-500 text-center uppercase font-bold mt-2">
-                      Nota: Certifique-se de que instalou o aplicativo (PWA) no seu telemóvel para receber notificações em segundo plano!
+                      {mt.pwaInstallHint}
                     </p>
                   )}
                 </div>
@@ -4423,11 +4424,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               <div className="bg-white/5 border border-white/10 rounded-[3rem] p-10 space-y-8">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                   <h2 className="text-2xl font-black italic flex items-center gap-3 text-amber-500 uppercase">
-                    <Smartphone size={28} /> Disparar Alertas em Massa (Push)
+                    <Smartphone size={28} /> {mt.pushHeader}
                   </h2>
                   <div className="flex items-center gap-2 px-4 py-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-2xl">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span className="text-[9px] font-black uppercase tracking-wider">FCM Ativo: pushbuild-164d9</span>
+                    <span className="text-[9px] font-black uppercase tracking-wider">FCM: pushbuild-164d9</span>
                   </div>
                 </div>
 
@@ -4438,21 +4439,21 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       <RefreshCw size={20} />
                     </div>
                     <div>
-                      <p className="text-xs font-black uppercase text-amber-400">Atualização do App Sem Reinstalar (OTA)</p>
-                      <p className="text-xs text-slate-300">Precisa forçar todos os telemóveis e navegadores a carregar o código mais recente?</p>
+                      <p className="text-xs font-black uppercase text-amber-400">{mt.otaBannerTitle}</p>
+                      <p className="text-xs text-slate-300">{mt.otaBannerDesc}</p>
                     </div>
                   </div>
                   <button
                     onClick={() => setActiveTab('app_update')}
                     className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black uppercase tracking-wider transition shrink-0 cursor-pointer shadow-lg shadow-amber-500/20 flex items-center gap-2"
                   >
-                    Abrir Painel OTA <ArrowRight size={14} />
+                    {mt.openOtaBtn} <ArrowRight size={14} />
                   </button>
                 </div>
 
                 {/* Info do Projeto Firebase */}
                 <div className="bg-slate-950/40 border border-white/5 p-5 rounded-2xl space-y-2">
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Configuração do Firebase Cloud Messaging:</p>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{mt.fcmConfigLabel}</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono text-slate-400">
                     <div>
                       <span className="text-slate-500">Project ID:</span> <span className="text-white font-bold">pushbuild-164d9</span>
@@ -4461,7 +4462,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       <span className="text-slate-500">Sender ID:</span> <span className="text-white font-bold">387301085750</span>
                     </div>
                     <div className="sm:col-span-2">
-                      <span className="text-slate-500">Chave Pública (VAPID):</span> <span className="text-amber-400 font-bold break-all">BDbP6H-i86jr1AR9GpbUJ6oNxH69LPQE5cntwWdI7Ez01T_isAPCAIyfFirzco3MLpTr9G1EWf-4z8-qqhzvMQU</span>
+                      <span className="text-slate-500">VAPID Public Key:</span> <span className="text-amber-400 font-bold break-all">BDbP6H-i86jr1AR9GpbUJ6oNxH69LPQE5cntwWdI7Ez01T_isAPCAIyfFirzco3MLpTr9G1EWf-4z8-qqhzvMQU</span>
                     </div>
                   </div>
                 </div>
@@ -4469,13 +4470,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 <div className="space-y-6">
                   <div>
                     <div className="flex items-center justify-between mb-3">
-                      <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest">Título da Notificação</label>
+                      <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest">{mt.pushTitleLabel}</label>
                       <button 
                         type="button" 
                         onClick={() => setShowEmojiPickerFor(showEmojiPickerFor === 'title' ? null : 'title')}
                         className="text-xs bg-white/5 hover:bg-white/10 text-amber-400 font-bold px-3 py-1.5 rounded-xl border border-white/10 flex items-center gap-1.5 transition-all"
                       >
-                        😊 <span className="text-[9px] uppercase tracking-wider">Emoji</span>
+                        😊 <span className="text-[9px] uppercase tracking-wider">{mt.emojiBtn}</span>
                       </button>
                     </div>
                     <div className="relative">
@@ -4483,7 +4484,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         type="text" 
                         value={pushTitle} 
                         onChange={e => setPushTitle(e.target.value)} 
-                        placeholder="Ex: Nova funcionalidade disponível! 🚀" 
+                        placeholder={mt.pushTitlePlaceholder} 
                         className="w-full bg-white/5 border border-white/10 rounded-2xl px-6 py-4 text-sm font-black outline-none placeholder:text-slate-600 text-white focus:border-amber-500 transition-colors" 
                       />
                       {showEmojiPickerFor === 'title' && (
@@ -4502,20 +4503,20 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
                   <div>
                     <div className="flex items-center justify-between mb-3">
-                      <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest">Corpo da Mensagem</label>
+                      <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest">{mt.pushBodyLabel}</label>
                       <button 
                         type="button" 
                         onClick={() => setShowEmojiPickerFor(showEmojiPickerFor === 'body' ? null : 'body')}
                         className="text-xs bg-white/5 hover:bg-white/10 text-amber-400 font-bold px-3 py-1.5 rounded-xl border border-white/10 flex items-center gap-1.5 transition-all"
                       >
-                        😊 <span className="text-[9px] uppercase tracking-wider">Emoji</span>
+                        😊 <span className="text-[9px] uppercase tracking-wider">{mt.emojiBtn}</span>
                       </button>
                     </div>
                     <div className="relative">
                       <textarea 
                         value={pushBody} 
                         onChange={e => setPushBody(e.target.value)} 
-                        placeholder="Ex: Atualize o aplicativo PWA nos seus dispositivos para desfrutar da nova funcionalidade de orçamentos."
+                        placeholder={mt.pushBodyPlaceholder}
                         rows={3}
                         className="w-full bg-white/5 border border-white/10 rounded-2xl px-6 py-4 text-sm font-black outline-none placeholder:text-slate-600 resize-none animate-in duration-300 text-white focus:border-amber-500 transition-colors" 
                       />
@@ -4534,14 +4535,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Público-Alvo das Notificações</label>
+                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">{mt.pushAudienceLabel}</label>
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                       {[
-                        { id: 'all', label: 'Todos os Clientes' },
-                        { id: 'free', label: 'Plano Grátis' },
-                        { id: 'all_premium', label: 'Todos Premium' },
-                        { id: 'premium_monthly', label: 'Premium Mensal' },
-                        { id: 'landing', label: 'Visitantes / Landing' }
+                        { id: 'all', label: mt.audAll },
+                        { id: 'free', label: mt.audFree },
+                        { id: 'all_premium', label: mt.audAllPremium },
+                        { id: 'premium_monthly', label: mt.audMonthly },
+                        { id: 'landing', label: mt.audLanding }
                       ].map(aud => (
                         <button
                           key={aud.id}
@@ -4562,8 +4563,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   <div className="bg-white/5 border border-white/10 rounded-2xl p-6 space-y-4">
                     <div className="flex items-center justify-between">
                       <div>
-                        <span className="block text-xs font-black text-slate-200 uppercase tracking-wider">Agendar Notificação?</span>
-                        <span className="block text-[10px] text-slate-400 mt-0.5">Programe um dia e horário específicos para disparo automático</span>
+                        <span className="block text-xs font-black text-slate-200 uppercase tracking-wider">{mt.scheduleToggleTitle}</span>
+                        <span className="block text-[10px] text-slate-400 mt-0.5">{mt.scheduleToggleDesc}</span>
                       </div>
                       <button
                         type="button"
@@ -4578,7 +4579,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
                     {isScheduled && (
                       <div className="space-y-3 pt-4 border-t border-white/10 animate-in fade-in duration-200">
-                        <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest">Data e Hora de Disparo</label>
+                        <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest">{mt.scheduleTimeLabel}</label>
                         <input
                           type="datetime-local"
                           value={scheduledTime}
@@ -4596,14 +4597,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       onClick={handleTestLocalPush}
                       className="py-4.5 bg-white/10 hover:bg-white/15 border border-white/10 text-white rounded-2xl font-black text-xs uppercase tracking-widest transition-all active:scale-95 flex items-center justify-center gap-2"
                     >
-                      <Zap size={16} /> {locale.startsWith('pt') ? 'Testar no meu Ecrã' : 'Test on My Screen'}
+                      <Zap size={16} /> {mt.testScreenBtn}
                     </button>
                     <button 
                       type="button"
                       onClick={handleSendPush}
                       className="py-4.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-2xl font-black text-xs uppercase tracking-widest transition-all active:scale-95 shadow-xl flex items-center justify-center gap-2"
                     >
-                      <Smartphone size={16} /> {isScheduled ? 'Confirmar Agendamento' : 'Disparar para os Telemóveis'}
+                      <Smartphone size={16} /> {isScheduled ? mt.confirmScheduleBtn : mt.sendPhonesBtn}
                     </button>
                   </div>
                 </div>
@@ -4612,12 +4613,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               {/* Histórico de Disparos */}
               <div className="bg-white/5 border border-white/10 rounded-[3rem] p-10 space-y-6">
                 <h3 className="text-xl font-black italic text-slate-300 uppercase flex items-center gap-2">
-                  <Bell size={20} /> Histórico de Campanhas Enviadas nesta Sessão
+                  <Bell size={20} /> {mt.historyTitle}
                 </h3>
                 
                 {pushHistory.length === 0 ? (
                   <div className="py-12 text-center text-slate-500 uppercase font-black text-xs border border-white/10 border-dashed rounded-[2rem]">
-                    Nenhuma mensagem disparada recentemente.
+                    {mt.historyEmpty}
                   </div>
                 ) : (
                   <div className="space-y-3 max-h-[350px] overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
@@ -4636,7 +4637,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               type="button"
                               onClick={() => handleDeletePushHistory(hist.id)}
                               className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg border border-red-500/20 transition-all"
-                              title="Excluir do Histórico"
+                              title={mt.deleteHistoryTooltip}
                             >
                               <Trash2 size={12} />
                             </button>
@@ -4654,12 +4655,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               {/* Agendamentos Ativos */}
               <div className="bg-white/5 border border-white/10 rounded-[3rem] p-10 space-y-6">
                 <h3 className="text-xl font-black italic text-blue-400 uppercase flex items-center gap-2">
-                  <Calendar size={20} /> Agendamentos de Push Ativos
+                  <Calendar size={20} /> {mt.scheduledTitle}
                 </h3>
                 
                 {scheduledPushes.length === 0 ? (
                   <div className="py-12 text-center text-slate-500 uppercase font-black text-xs border border-white/10 border-dashed rounded-[2rem]">
-                    Nenhum agendamento ativo no momento.
+                    {mt.scheduledEmpty}
                   </div>
                 ) : (
                   <div className="space-y-3 max-h-[350px] overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
@@ -4678,13 +4679,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               type="button"
                               onClick={() => handleCancelScheduledPush(sched.id)}
                               className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg border border-red-500/20 transition-all"
-                              title="Cancelar Agendamento"
+                              title={mt.cancelScheduleTooltip}
                             >
                               <Trash2 size={12} />
                             </button>
                           </div>
                           <span className="text-[8px] font-bold text-amber-500 uppercase self-end mt-1">
-                            Disparo: {new Date(sched.scheduledTime).toLocaleString(locale)}
+                            {mt.fireTimePrefix} {new Date(sched.scheduledTime).toLocaleString(locale)}
                           </span>
                         </div>
                       </div>
@@ -4722,19 +4723,19 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             <div className="w-6 h-6 rounded-lg bg-white overflow-hidden p-0.5 border border-white/10 flex items-center justify-center shrink-0">
                               <img src="/favicon.svg" alt="App Icon" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
                             </div>
-                            <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest font-sans">Átrios App</span>
+                            <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest font-sans">{mt.phoneSimApp}</span>
                           </div>
-                          <span className="text-[9px] font-bold text-slate-500 uppercase">Agora mesmo</span>
+                          <span className="text-[9px] font-bold text-slate-500 uppercase">{mt.phoneSimNow}</span>
                         </div>
                         <div>
-                          <p className="font-extrabold text-white text-xs tracking-tight line-clamp-1">{pushTitle || 'Título da Notificação'}</p>
-                          <p className="text-[10px] text-slate-400 mt-0.5 leading-snug break-words line-clamp-3">{pushBody || 'Digite ao lado para testar...'}</p>
+                          <p className="font-extrabold text-white text-xs tracking-tight line-clamp-1">{pushTitle || mt.phoneSimTitlePlaceholder}</p>
+                          <p className="text-[10px] text-slate-400 mt-0.5 leading-snug break-words line-clamp-3">{pushBody || mt.phoneSimBodyPlaceholder}</p>
                         </div>
                       </div>
                     ) : (
                       <div className="text-center p-6 space-y-2 border border-dashed border-white/5 rounded-2xl w-full">
-                        <p className="text-xs text-slate-500 uppercase font-black">Telemóvel do Cliente</p>
-                        <p className="text-[10px] text-slate-600 font-medium">Insira o texto para testar a entrega no telemóvel.</p>
+                        <p className="text-xs text-slate-500 uppercase font-black">{mt.phoneSimEmptyTitle}</p>
+                        <p className="text-[10px] text-slate-600 font-medium">{mt.phoneSimEmptyDesc}</p>
                       </div>
                     )}
                   </div>
@@ -4742,7 +4743,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   {/* Lockscreen Swipe hint */}
                   <div className="text-center py-2 border-t border-white/5 shrink-0">
                     <p className="text-[8px] font-black text-slate-500 uppercase tracking-wider animate-pulse">
-                      🔒 Deslize para abrir o aplicativo
+                      {mt.phoneSimSwipe}
                     </p>
                   </div>
                 </div>
@@ -4755,11 +4756,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-10 animate-in fade-in">
             <div className="lg:col-span-1 bg-white/5 border border-white/10 p-10 rounded-[3rem] space-y-8 h-fit">
               <h2 className="text-2xl font-black italic flex items-center gap-3 text-amber-500 uppercase">
-                <Package size={28} /> {editingProduct ? 'Editar Produto' : 'Novo Produto'}
+                <Package size={28} /> {editingProduct ? mt.editProductTitle : mt.newProductTitle}
               </h2>
               <form onSubmit={handleSaveProduct} className="space-y-6">
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Código do Produto</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">{mt.productCodeLabel}</label>
                   <input 
                     required 
                     type="text" 
@@ -4770,18 +4771,18 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Nome do Produto</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">{mt.productNameLabel}</label>
                   <input 
                     required 
                     type="text" 
                     value={productName || ''} 
                     onChange={e => setProductName(e.target.value)} 
-                    placeholder="Nome do produto" 
+                    placeholder={mt.productNameLabel} 
                     className="w-full bg-white/5 border border-white/10 rounded-2xl px-6 py-4 text-sm font-black outline-none" 
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Preço (Opcional)</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">{mt.productPriceLabel}</label>
                   <input 
                     type="number" 
                     step="0.01"
@@ -4792,37 +4793,37 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Categoria</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">{mt.productCategoryLabel}</label>
                   <select 
                     value={productCategory} 
                     onChange={e => setProductCategory(e.target.value)} 
                     className="w-full bg-white/5 border border-white/10 rounded-2xl px-6 py-4 text-sm font-black outline-none uppercase"
                   >
                     <option value="Branding">Branding</option>
-                    <option value="Apparel">Vestuário</option>
-                    <option value="Safety">Segurança</option>
-                    <option value="Tools">Ferramentas</option>
+                    <option value="Apparel">{mt.catApparel}</option>
+                    <option value="Safety">{mt.catSafety}</option>
+                    <option value="Tools">{mt.catTools}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Descrição</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">{mt.productDescLabel}</label>
                   <textarea 
                     required 
                     value={productDescription} 
                     onChange={e => setProductDescription(e.target.value)} 
-                    placeholder="Descrição do produto..." 
+                    placeholder={mt.productDescPlaceholder} 
                     className="w-full bg-white/5 border border-white/10 rounded-2xl px-6 py-4 text-sm font-medium outline-none min-h-[100px] resize-none" 
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Foto Principal</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">{mt.mainPhotoLabel}</label>
                   <label className="relative border-4 border-dashed border-white/10 rounded-[2rem] p-6 flex flex-col items-center justify-center gap-4 cursor-pointer hover:bg-white/5 transition-all overflow-hidden h-40">
                     {productImage ? (
                       <img src={productImage} className="absolute inset-0 w-full h-full object-cover opacity-60" />
                     ) : (
                       <div className="flex flex-col items-center">
                         <Upload size={24} className="text-slate-400 mb-2" />
-                        <span className="text-[10px] font-black uppercase">Upload Foto Principal</span>
+                        <span className="text-[10px] font-black uppercase">{mt.uploadMainPhoto}</span>
                       </div>
                     )}
                     <input type="file" className="hidden" accept="image/*" onChange={handleProductImageUpload} />
@@ -4830,7 +4831,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Fotos Adicionais (Máx 5)</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">{mt.extraPhotosLabel}</label>
                   <div className="grid grid-cols-3 gap-3 mb-3">
                     {additionalProductImages.map((img, idx) => (
                       <div key={idx} className="relative aspect-square rounded-xl overflow-hidden group">
@@ -4847,7 +4848,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     {additionalProductImages.length < 5 && (
                       <label className="aspect-square border-2 border-dashed border-white/10 rounded-xl flex flex-col items-center justify-center gap-2 cursor-pointer hover:bg-white/5 transition-all">
                         <Plus size={20} className="text-slate-400" />
-                        <span className="text-[8px] font-black uppercase">Add</span>
+                        <span className="text-[8px] font-black uppercase">{mt.addBtn}</span>
                         <input type="file" className="hidden" accept="image/*" multiple onChange={handleAdditionalImageUpload} />
                       </label>
                     )}
@@ -4855,7 +4856,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 </div>
                 <div className="flex gap-3">
                   <button type="submit" className="flex-1 py-5 bg-amber-500 text-slate-950 rounded-[1.5rem] font-black text-lg hover:bg-amber-400 uppercase">
-                    {editingProduct ? 'Atualizar' : 'Salvar'}
+                    {editingProduct ? mt.updateBtn : mt.saveBtn}
                   </button>
                   {editingProduct && (
                     <button 
@@ -4869,7 +4870,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       }}
                       className="px-6 py-5 bg-white/5 rounded-[1.5rem] font-black text-sm uppercase"
                     >
-                      Cancelar
+                      {t.cancel}
                     </button>
                   )}
                 </div>
@@ -4877,32 +4878,32 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             </div>
 
             <div className="lg:col-span-2 bg-white/5 border border-white/10 p-10 rounded-[3rem] space-y-8">
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center flex-wrap gap-3">
                 <h2 className="text-2xl font-black italic flex items-center gap-3 text-blue-400 uppercase">
-                  <Package size={28} /> Produtos Ativos
+                  <Package size={28} /> {mt.activeProductsTitle}
                 </h2>
                 <button
                   onClick={async () => {
                     const localProducts = await getProducts();
                     if (localProducts.length === 0) {
-                      alert("Nenhum produto local para sincronizar.");
+                      alert(mt.noProductsFound);
                       return;
                     }
                     
-                    if (confirm(`Deseja tentar sincronizar ${localProducts.length} produtos com o Supabase?`)) {
+                    if (confirm(`${mt.syncAllBtn} (${localProducts.length})?`)) {
                       let successCount = 0;
                       for (const p of localProducts) {
                         const result = await saveProduct(p);
                         if (result.success) successCount++;
                       }
-                      alert(`Sincronização concluída!\nSucesso: ${successCount}\nFalha: ${localProducts.length - successCount}`);
+                      alert(`${mt.syncAllBtn}: ${successCount}/${localProducts.length}`);
                       loadData();
                     }
                   }}
                   className="px-4 py-2 bg-amber-500/10 text-amber-500 rounded-xl font-black uppercase tracking-widest text-[10px] hover:bg-amber-500/20 transition-all flex items-center gap-2"
                 >
                   <Zap size={14} />
-                  Sincronizar Tudo
+                  {mt.syncAllBtn}
                 </button>
                 <button
                   onClick={async () => {
@@ -4942,10 +4943,10 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         }
 
                         if (!testSubs.success) {
-                          msg += `TABELA 'push_subscriptions' (Necessária para Push PWA/FCM):\nStatus: ${testSubs.status}\nMensagem: ${errS?.message || "Erro"}\n\n`;
+                          msg += `TABELA 'push_subscriptions':\nStatus: ${testSubs.status}\nMensagem: ${errS?.message || "Erro"}\n\n`;
                         }
                         
-                        msg += "SQL PARA CRIAR TABELAS (Execute isto no SQL Editor do Supabase):\n\n";
+                        msg += "SQL:\n\n";
                         
                         if (!testProducts.success) {
                           msg += "CREATE TABLE products (\n  id TEXT PRIMARY KEY,\n  name TEXT,\n  code TEXT,\n  category TEXT,\n  description TEXT,\n  image TEXT,\n  price NUMERIC,\n  active BOOLEAN DEFAULT true,\n  created_at TIMESTAMPTZ DEFAULT now()\n);\n\n";
@@ -4965,23 +4966,23 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         alert(msg);
                       } else {
                         console.log("Conexão Supabase OK. Status:", testProducts.status);
-                        alert(`CONEXÃO SUPABASE OK!\n\nStatus: ${testProducts.status}\nProdutos Locais: ${localParsed.length}\nPedidos Locais: ${storeOrders.length}\nSubscrições Push: Ativas\n\nTudo pronto para sincronizar dados e enviar notificações push FCM/Web Push de forma resiliente.`);
+                        alert(`OK (${testProducts.status}) | ${localParsed.length} | ${storeOrders.length}`);
                       }
                     } catch (e) {
                       console.error("Falha crítica no diagnóstico:", e);
-                      alert("Falha crítica: " + (e as Error).message);
+                      alert((e as Error).message);
                     }
                   }}
                   className="px-4 py-2 bg-white/10 text-slate-400 rounded-xl font-black uppercase tracking-widest text-[10px] hover:bg-white/20 transition-all flex items-center gap-2"
                 >
                   <Search size={14} />
-                  Diagnóstico
+                  {mt.diagBtn}
                 </button>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {products.length === 0 ? (
                   <div className="col-span-full py-20 text-center text-slate-500 uppercase font-black text-xs border border-white/10 border-dashed rounded-[2rem]">
-                    Nenhum produto cadastrado
+                    {mt.noProductsFound}
                   </div>
                 ) : (
                   products.map(p => (
@@ -5011,12 +5012,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               <span className="text-[8px] font-black uppercase text-slate-400 bg-slate-400/10 px-2 py-0.5 rounded-md">{p.code}</span>
                               {p.synced === false && (
                                 <span className="text-[7px] font-black uppercase text-red-500 bg-red-500/10 px-1 py-0.5 rounded flex items-center gap-1">
-                                  <AlertCircle size={8} /> Offline
+                                  <AlertCircle size={8} /> {mt.offlineBadge}
                                 </span>
                               )}
                               {p.synced === true && (
                                 <span className="text-[7px] font-black uppercase text-green-500 bg-green-500/10 px-1 py-0.5 rounded flex items-center gap-1">
-                                  <CheckCircle size={8} /> Cloud
+                                  <CheckCircle size={8} /> {mt.cloudBadge}
                                 </span>
                               )}
                             </div>
@@ -5025,7 +5026,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             <h3 className="text-xl font-black text-slate-900 leading-tight uppercase italic">{p.name}</h3>
                             {p.price != null && (
                               <span className="text-lg font-black text-amber-500 italic">
-                                {p.price.toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' })}
+                                {p.price.toLocaleString(locale, { style: 'currency', currency: 'EUR' })}
                               </span>
                             )}
                           </div>
@@ -5051,21 +5052,21 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   <HardHat size={14} /> Átrios Build ➔ Átrios Work
                 </div>
                 <h2 className="text-3xl font-black italic text-white uppercase flex items-center gap-3">
-                  Aprovação de Vagas de Trabalho
+                  {mt.jobsTitle}
                 </h2>
                 <p className="text-slate-400 text-xs font-semibold max-w-xl">
-                  Gerencie e analise as oportunidades de trabalho submetidas pelas empresas no **Átrios Build** para a rede de trabalhadores no **Átrios Work**.
+                  {mt.jobsSubtitle}
                 </p>
               </div>
 
               {/* Status Filter Badges */}
               <div className="flex flex-wrap items-center gap-2 bg-slate-950/60 p-2 rounded-2xl border border-white/10">
                 {[
-                  { id: 'all', label: 'Todas', count: jobOffers.length },
-                  { id: 'pending', label: 'Pendentes', count: jobOffers.filter(j => j.status === 'pending').length },
-                  { id: 'approved', label: 'Aprovadas', count: jobOffers.filter(j => j.status === 'approved').length },
-                  { id: 'adjustment_requested', label: 'Ajuste Solicitado', count: jobOffers.filter(j => j.status === 'adjustment_requested').length },
-                  { id: 'rejected', label: 'Desaprovadas', count: jobOffers.filter(j => j.status === 'rejected').length }
+                  { id: 'all', label: mt.filterAll, count: jobOffers.length },
+                  { id: 'pending', label: mt.filterPending, count: jobOffers.filter(j => j.status === 'pending').length },
+                  { id: 'approved', label: mt.filterApproved, count: jobOffers.filter(j => j.status === 'approved').length },
+                  { id: 'adjustment_requested', label: mt.filterAdjustment, count: jobOffers.filter(j => j.status === 'adjustment_requested').length },
+                  { id: 'rejected', label: mt.filterRejected, count: jobOffers.filter(j => j.status === 'rejected').length }
                 ].map(tab => (
                   <button
                     key={tab.id}
@@ -5095,8 +5096,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 <div className="w-16 h-16 bg-amber-500/10 text-amber-500 rounded-2xl flex items-center justify-center mx-auto">
                   <HardHat size={32} />
                 </div>
-                <h3 className="text-xl font-black text-white italic uppercase">Nenhuma vaga nesta categoria</h3>
-                <p className="text-xs text-slate-400 font-medium">Não existem vagas de trabalho com o estado selecionado.</p>
+                <h3 className="text-xl font-black text-white italic uppercase">{mt.noJobsTitle}</h3>
+                <p className="text-xs text-slate-400 font-medium">{mt.noJobsDesc}</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -5122,22 +5123,22 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           <div>
                             {job.status === 'approved' && (
                               <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                                Aprovada
+                                {mt.statusApproved}
                               </span>
                             )}
                             {job.status === 'pending' && (
                               <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse">
-                                Pendente
+                                {mt.statusPending}
                               </span>
                             )}
                             {job.status === 'adjustment_requested' && (
                               <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-amber-500/30 text-amber-300 border border-amber-400">
-                                Ajuste Solicitado
+                                {mt.statusAdjustment}
                               </span>
                             )}
                             {job.status === 'rejected' && (
                               <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                                Desaprovada
+                                {mt.statusRejected}
                               </span>
                             )}
                           </div>
@@ -5152,16 +5153,16 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             <Euro size={14} className="shrink-0" /> {job.salary}
                           </div>
                           <div className="bg-white/5 p-2.5 rounded-xl border border-white/5 text-slate-300 font-semibold truncate flex items-center gap-2">
-                            <Calendar size={14} className="text-amber-400 shrink-0" /> Início: {job.startDate}
+                            <Calendar size={14} className="text-amber-400 shrink-0" /> {mt.startPrefix} {job.startDate}
                           </div>
                           <div className="bg-white/5 p-2.5 rounded-xl border border-white/5 text-slate-300 font-semibold truncate flex items-center gap-2">
-                            <Clock size={14} className="text-amber-400 shrink-0" /> Duração: {job.duration}
+                            <Clock size={14} className="text-amber-400 shrink-0" /> {mt.durationPrefix} {job.duration}
                           </div>
                         </div>
 
                         {/* Description */}
                         <div className="space-y-1">
-                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">Descrição</span>
+                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">{mt.descLabel}</span>
                           <p className="text-xs text-slate-300 leading-relaxed font-medium bg-slate-950/40 p-3 rounded-xl border border-white/5 whitespace-pre-line">
                             {job.description}
                           </p>
@@ -5169,13 +5170,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
                         {/* Contact */}
                         <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
-                          <Phone size={14} /> Contacto: {job.contact}
+                          <Phone size={14} /> {mt.contactPrefix} {job.contact}
                         </div>
 
                         {/* Existing feedback if any */}
                         {job.feedback && (
                           <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200">
-                            <span className="font-black uppercase text-[9px] tracking-wider block mb-1">Observações / Ajustes solicitados:</span>
+                            <span className="font-black uppercase text-[9px] tracking-wider block mb-1">{mt.feedbackLabel}</span>
                             {job.feedback}
                           </div>
                         )}
@@ -5195,10 +5196,10 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               } else if (typeof parsed === 'object' && parsed !== null) {
                                 return { valid: true, list: [parsed], count: 1, isEmpty: false };
                               } else {
-                                return { valid: false, list: [], count: 0, isEmpty: false, error: 'O JSON precisa ser um objeto {...} ou uma lista [...] de candidatos.' };
+                                return { valid: false, list: [], count: 0, isEmpty: false, error: mt.jsonInvalidAlert };
                               }
                             } catch (err: any) {
-                              return { valid: false, list: [], count: 0, isEmpty: false, error: err?.message || 'Formato JSON incompleto ou inválido.' };
+                              return { valid: false, list: [], count: 0, isEmpty: false, error: err?.message || mt.jsonInvalidAlert };
                             }
                           };
 
@@ -5209,20 +5210,20 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             <div className="space-y-3 bg-slate-950/60 p-4 rounded-2xl border border-white/10">
                               <div className="flex items-center justify-between">
                                 <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                                  <Code size={13} /> Candidatos (Código JSON)
+                                  <Code size={13} /> {mt.candidatesJsonTitle}
                                 </span>
                                 <div>
                                   {parseStatus.isEmpty ? (
                                     <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-slate-800 text-slate-400 border border-white/10">
-                                      Nenhum JSON inserido
+                                      {mt.jsonEmptyBadge}
                                     </span>
                                   ) : parseStatus.valid ? (
                                     <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                      ✓ JSON Válido ({parseStatus.count} candidato{parseStatus.count === 1 ? '' : 's'})
+                                      {mt.jsonValidBadge} ({parseStatus.count} {parseStatus.count === 1 ? mt.candidateSingular : mt.candidatePlural})
                                     </span>
                                   ) : (
                                     <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                      ⚠️ Digitando / JSON Incompleto
+                                      {mt.jsonInvalidBadge}
                                     </span>
                                   )}
                                 </div>
@@ -5238,16 +5239,16 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                   const updatedLocal = localJobs.map(lj => String(lj.id) === String(job.id) ? { ...lj, candidatesJson: val } : lj);
                                   safeSetItem('atrios_job_offers', JSON.stringify(updatedLocal));
                                 }}
-                                placeholder={`Cole aqui o código JSON dos candidatos interessados (ex: {"full_name": "Ana", "email": "ana@email.com", ...})`}
+                                placeholder={mt.jsonPlaceholder}
                                 className="w-full h-28 bg-slate-900 border border-white/10 rounded-xl p-3 text-xs text-white font-mono focus:outline-none focus:border-amber-500 resize-y"
                               />
 
                               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-[10px] text-slate-400">
-                                <span>Salva os candidatos diretamente na tabela <strong>candidates</strong> e na vaga.</span>
+                                <span>{mt.jsonHint}</span>
                                 <button
                                   onClick={async () => {
                                     if (currentJson.trim() && !parseStatus.valid) {
-                                      alert(`⚠️ Não foi possível guardar. ${parseStatus.error || 'Verifique se o código JSON tem fecho de aspas/chaves válido.'}`);
+                                      alert(parseStatus.error || mt.jsonInvalidAlert);
                                       return;
                                     }
 
@@ -5260,7 +5261,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                         const candidateRecord: Candidate = {
                                           id: String(c.id || 'cand_' + Math.random().toString(36).substring(2, 9)),
                                           jobOfferId: String(job.id),
-                                          full_name: String(c.full_name || c.fullName || c.name || 'Candidato Sem Nome'),
+                                          full_name: String(c.full_name || c.fullName || c.name || mt.noName),
                                           email: String(c.email || ''),
                                           phone: String(c.phone || ''),
                                           cover_letter: String(c.cover_letter || c.coverLetter || c.notes || ''),
@@ -5290,11 +5291,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                       setCandidatesList(localCandidates);
                                     }
 
-                                    alert(`✅ Vaga guardada com sucesso! ${savedCount > 0 ? `${savedCount} candidato(s) inserido(s) na tabela 'candidates'.` : ''}`);
+                                    alert(`${mt.jobSavedAlert}${savedCount > 0 ? ` (${savedCount})` : ''}`);
                                   }}
                                   className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl uppercase tracking-wider text-[10px] transition-all shadow flex items-center gap-1.5 self-end sm:self-auto"
                                 >
-                                  Salvar Candidato(s) & Vaga
+                                  {mt.saveCandidatesJobBtn}
                                 </button>
                               </div>
 
@@ -5302,8 +5303,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               {parseStatus.valid && parseStatus.list.length > 0 && (
                                 <div className="mt-3 space-y-2 pt-3 border-t border-white/10">
                                   <span className="text-[10px] font-black text-amber-300 uppercase tracking-wider flex items-center justify-between">
-                                    <span>Pré-Visualização do JSON ({parseStatus.list.length} candidato{parseStatus.list.length === 1 ? '' : 's'}):</span>
-                                    <span className="text-[9px] text-slate-400 font-normal">Clique para ver ficha completa</span>
+                                    <span>{mt.jsonPreviewTitle} ({parseStatus.list.length} {parseStatus.list.length === 1 ? mt.candidateSingular : mt.candidatePlural}):</span>
+                                    <span className="text-[9px] text-slate-400 font-normal">{mt.clickFullProfile}</span>
                                   </span>
                                   <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
                                     {parseStatus.list.map((c: any, idx: number) => (
@@ -5313,7 +5314,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                         className="p-3 rounded-xl bg-slate-900 hover:bg-slate-850 border border-white/10 hover:border-amber-500/50 text-xs text-slate-300 flex items-start gap-3 cursor-pointer transition-all group"
                                       >
                                         {c.photo_url ? (
-                                          <img src={c.photo_url} alt={c.full_name || 'Candidato'} className="w-11 h-11 rounded-full object-cover border border-amber-500/30 flex-shrink-0 group-hover:scale-105 transition-transform" referrerPolicy="no-referrer" />
+                                          <img src={c.photo_url} alt={c.full_name || mt.candidateSingular} className="w-11 h-11 rounded-full object-cover border border-amber-500/30 flex-shrink-0 group-hover:scale-105 transition-transform" referrerPolicy="no-referrer" />
                                         ) : (
                                           <div className="w-11 h-11 rounded-full bg-slate-800 flex items-center justify-center font-black text-amber-400 flex-shrink-0 text-xs border border-white/10 group-hover:border-amber-500/30">
                                             {(c.full_name || c.name || 'C').charAt(0).toUpperCase()}
@@ -5322,15 +5323,15 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                         <div className="flex-1 min-w-0 space-y-1">
                                           <div className="flex items-center justify-between">
                                             <span className="font-bold text-white truncate group-hover:text-amber-300 transition-colors">
-                                              {c.full_name || c.fullName || c.name || 'Sem Nome'}
+                                              {c.full_name || c.fullName || c.name || mt.noName}
                                             </span>
                                             <span className="text-[10px] text-amber-400 font-bold flex items-center gap-1 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
-                                              <Eye size={11} /> Ver Perfil
+                                              <Eye size={11} /> {mt.viewProfileBtn}
                                             </span>
                                           </div>
                                           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
                                             {c.email && <span className="text-amber-300/90">{c.email}</span>}
-                                            {c.phone && <span>Tel: {c.phone}</span>}
+                                            {c.phone && <span>{mt.telPrefix} {c.phone}</span>}
                                           </div>
                                           {(c.cover_letter || c.coverLetter || c.notes) && (
                                             <p className="text-[10px] text-slate-400 italic line-clamp-2 mt-1">"{c.cover_letter || c.coverLetter || c.notes}"</p>
@@ -5338,22 +5339,22 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                           <div className="flex flex-wrap gap-1.5 pt-1">
                                             {(c.experience_duration || c.experienceDuration) && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] bg-slate-800 text-slate-300 border border-white/10 font-mono">
-                                                Exp: {c.experience_duration || c.experienceDuration} anos
+                                                {mt.expYearsPrefix} {c.experience_duration || c.experienceDuration} {mt.yearsUnit}
                                               </span>
                                             )}
                                             {(c.has_residence_permit ?? c.hasResidencePermit) && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                                Permissão Residência
+                                                {mt.permitBadge}
                                               </span>
                                             )}
                                             {(c.has_drivers_license ?? c.hasDriversLicense) && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                                                Carta Condução
+                                                {mt.licenseBadge}
                                               </span>
                                             )}
                                             {(c.has_construction_experience ?? c.hasConstructionExperience) && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                                Exp. Construção
+                                                {mt.constructionExpBadge}
                                               </span>
                                             )}
                                           </div>
@@ -5368,7 +5369,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               {jobCandidatesFromTable.length > 0 && (
                                 <div className="mt-3 space-y-2 pt-3 border-t border-emerald-500/20">
                                   <span className="text-[10px] font-black text-emerald-400 uppercase tracking-wider block">
-                                    Candidatos Guardados na Tabela 'candidates' ({jobCandidatesFromTable.length}):
+                                    {mt.savedCandidatesTitle} ({jobCandidatesFromTable.length}):
                                   </span>
                                   <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
                                     {jobCandidatesFromTable.map((cand) => (
@@ -5389,18 +5390,18 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                             <span className="font-bold text-white truncate group-hover:text-emerald-300 transition-colors">{cand.full_name}</span>
                                             <div className="flex items-center gap-1.5">
                                               <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                                                <Eye size={11} /> Ver Ficha
+                                                <Eye size={11} /> {mt.viewSheetBtn}
                                               </span>
                                               <button
                                                 onClick={async (e) => {
                                                   e.stopPropagation();
-                                                  if (confirm(`Remover candidato ${cand.full_name} da tabela candidates?`)) {
+                                                  if (confirm(mt.removeCandidateConfirm.replace('{name}', cand.full_name))) {
                                                     await deleteCandidate(cand.id);
                                                     setCandidatesList(prev => prev.filter(c => c.id !== cand.id));
                                                   }
                                                 }}
                                                 className="text-[10px] text-rose-400 hover:text-rose-300 p-1 rounded hover:bg-rose-500/10 transition-all"
-                                                title="Remover Candidato"
+                                                title={mt.removeCandidateTooltip}
                                               >
                                                 <Trash2 size={12} />
                                               </button>
@@ -5408,7 +5409,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                           </div>
                                           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
                                             {cand.email && <span className="text-emerald-300/90">{cand.email}</span>}
-                                            {cand.phone && <span>Tel: {cand.phone}</span>}
+                                            {cand.phone && <span>{mt.telPrefix} {cand.phone}</span>}
                                           </div>
                                           {cand.cover_letter && (
                                             <p className="text-[10px] text-slate-400 italic line-clamp-2 mt-1">"{cand.cover_letter}"</p>
@@ -5416,22 +5417,22 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                           <div className="flex flex-wrap gap-1.5 pt-1">
                                             {cand.experience_duration && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] bg-slate-800 text-slate-300 border border-white/10 font-mono">
-                                                Exp: {cand.experience_duration} anos
+                                                {mt.expYearsPrefix} {cand.experience_duration} {mt.yearsUnit}
                                               </span>
                                             )}
                                             {cand.has_residence_permit && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                                Permissão Residência
+                                                {mt.permitBadge}
                                               </span>
                                             )}
                                             {cand.has_drivers_license && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                                                Carta Condução
+                                                {mt.licenseBadge}
                                               </span>
                                             )}
                                             {cand.has_construction_experience && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                                Exp. Construção
+                                                {mt.constructionExpBadge}
                                               </span>
                                             )}
                                           </div>
@@ -5452,35 +5453,35 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           <button
                             onClick={() => handleApproveJob(job)}
                             className="py-2.5 px-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase flex items-center justify-center gap-1 transition-all shadow-lg shadow-emerald-500/10"
-                            title="Aprovar e publicar no Átrios Work"
+                            title={mt.approveBtn}
                           >
-                            <CheckCircle size={14} /> Aprovar
+                            <CheckCircle size={14} /> {mt.approveBtn}
                           </button>
 
                           <button
                             onClick={() => handleOpenJobFeedbackModal(job, 'adjustment_requested')}
                             className="py-2.5 px-2 rounded-xl bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/30 font-black text-xs uppercase flex items-center justify-center gap-1 transition-all"
-                            title="Solicitar alterações ao utilizador"
+                            title={mt.adjustBtn}
                           >
-                            <AlertCircle size={14} /> Ajuste
+                            <AlertCircle size={14} /> {mt.adjustBtn}
                           </button>
 
                           <button
                             onClick={() => handleOpenJobFeedbackModal(job, 'rejected')}
                             className="py-2.5 px-2 rounded-xl bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/30 font-black text-xs uppercase flex items-center justify-center gap-1 transition-all"
-                            title="Desaprovar vaga"
+                            title={mt.rejectBtn}
                           >
-                            <X size={14} /> Rejeitar
+                            <X size={14} /> {mt.rejectBtn}
                           </button>
                         </div>
 
                         <div className="flex justify-between items-center text-[10px] text-slate-500 pt-1">
-                          <span>Publicado: {new Date(job.createdAt).toLocaleDateString('pt-PT')}</span>
+                          <span>{mt.publishedPrefix} {new Date(job.createdAt).toLocaleDateString(locale)}</span>
                           <button
                             onClick={() => handleDeleteJob(job.id)}
                             className="text-rose-400 hover:text-rose-300 flex items-center gap-1 font-bold"
                           >
-                            <Trash2 size={12} /> Excluir Vaga
+                            <Trash2 size={12} /> {mt.deleteJobBtn}
                           </button>
                         </div>
                       </div>
@@ -5493,14 +5494,16 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
         {activeTab === 'hero_video' && (
           <MasterHeroVideoSettings 
-            onSuccessToast={(msg) => triggerPushNotificationSubmit('Vídeo Hero', msg, { targetLocale: localeRef.current, sourceLang: 'pt' })} 
+            locale={locale}
+            onSuccessToast={(msg) => triggerPushNotificationSubmit(mt.navHeroVideo, msg, { targetLocale: localeRef.current, alreadyLocalized: true })} 
           />
         )}
 
         {/* TAB: Banners de Apresentação em Tela Cheia (Tabela Supabase: intro_banners) */}
         {activeTab === 'banners' && (
           <MasterIntroBannersSettings 
-            onSuccessToast={(msg) => triggerPushNotificationSubmit('Banners de Apresentação', msg, { targetLocale: localeRef.current, sourceLang: 'pt' })}
+            locale={locale}
+            onSuccessToast={(msg) => triggerPushNotificationSubmit(mt.navBanners, msg, { targetLocale: localeRef.current, alreadyLocalized: true })}
           />
         )}
 
@@ -5514,16 +5517,16 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   <div className="flex items-center gap-3 flex-wrap">
                     <h2 className="text-2xl font-black italic uppercase text-white flex items-center gap-3">
                       <Wrench className="text-amber-400" />
-                      Pedidos de Obras e Serviços de Particulares
+                      {mt.crTitle}
                     </h2>
                     {pendingClientRequestsCount > 0 && (
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider animate-pulse border border-red-400 shadow-md">
-                        +{pendingClientRequestsCount} Pendente(s)
+                        +{pendingClientRequestsCount} {mt.crPendingSuffix}
                       </span>
                     )}
                   </div>
                   <p className="text-slate-400 text-xs font-medium mt-1">
-                    Gerencie e acompanhe todos os pedidos de orçamento submetidos por clientes particulares na Landing Page.
+                    {mt.crSubtitle}
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -5537,7 +5540,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     className="px-4 py-2.5 bg-white/5 hover:bg-white/10 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 border border-white/10 transition-all cursor-pointer"
                   >
                     <Activity size={14} className={isSyncing ? "animate-spin text-amber-400" : "text-amber-400"} />
-                    Atualizar Lista
+                    {mt.crRefreshBtn}
                   </button>
                 </div>
               </div>
@@ -5550,7 +5553,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     type="text"
                     value={clientRequestSearch}
                     onChange={(e) => setClientRequestSearch(e.target.value)}
-                    placeholder="Pesquisar por título, cliente, cidade..."
+                    placeholder={mt.crSearchPlaceholder}
                     className="w-full bg-slate-950 border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder:text-slate-600 focus:border-amber-500 outline-none"
                   />
                 </div>
@@ -5561,11 +5564,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     onChange={(e) => setClientRequestStatusFilter(e.target.value)}
                     className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:border-amber-500 outline-none cursor-pointer"
                   >
-                    <option value="all">Todos os Estados</option>
-                    <option value="open">Aberto (Disponível)</option>
-                    <option value="in_progress">Em Andamento</option>
-                    <option value="completed">Concluído</option>
-                    <option value="cancelled">Cancelado</option>
+                    <option value="all">{mt.crAllStatuses}</option>
+                    <option value="open">{mt.crStatusOpen}</option>
+                    <option value="in_progress">{mt.crStatusInProgress}</option>
+                    <option value="completed">{mt.crStatusCompleted}</option>
+                    <option value="cancelled">{mt.crStatusCancelled}</option>
                   </select>
                 </div>
 
@@ -5575,17 +5578,17 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     onChange={(e) => setClientRequestCategoryFilter(e.target.value)}
                     className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:border-amber-500 outline-none cursor-pointer"
                   >
-                    <option value="all">Todas as Categorias</option>
-                    <option value="remodelacao">Remodelação Geral</option>
-                    <option value="pintura">Pintura & Acabamentos</option>
-                    <option value="eletricidade">Eletricidade</option>
-                    <option value="canalizacao">Canalização & Plumber</option>
-                    <option value="carpintaria">Carpintaria & Portas/Janelas</option>
-                    <option value="construcao_raiz">Construção do Zero</option>
-                    <option value="pladur">Pladur & Tetos Falsos</option>
-                    <option value="telhados">Telhados & Coberturas</option>
-                    <option value="jardim">Jardins & Exteriores</option>
-                    <option value="outro">Outro Serviço</option>
+                    <option value="all">{mt.crAllCategories}</option>
+                    <option value="remodelacao">{mt.catRemodel}</option>
+                    <option value="pintura">{mt.catPainting}</option>
+                    <option value="eletricidade">{mt.catElectric}</option>
+                    <option value="canalizacao">{mt.catPlumbing}</option>
+                    <option value="carpintaria">{mt.catCarpentry}</option>
+                    <option value="construcao_raiz">{mt.catNewBuild}</option>
+                    <option value="pladur">{mt.catDrywall}</option>
+                    <option value="telhados">{mt.catRoofing}</option>
+                    <option value="jardim">{mt.catGarden}</option>
+                    <option value="outro">{mt.catOther}</option>
                   </select>
                 </div>
               </div>
@@ -5595,9 +5598,9 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             {clientRequestsList.length === 0 ? (
               <div className="bg-slate-900/60 border border-dashed border-white/10 rounded-[2.5rem] p-12 text-center">
                 <Wrench size={40} className="text-slate-600 mx-auto mb-3 animate-bounce" />
-                <h3 className="text-lg font-black text-white">Nenhum pedido registado ainda</h3>
+                <h3 className="text-lg font-black text-white">{mt.crEmptyTitle}</h3>
                 <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-                  Os pedidos submetidos por clientes particulares na Landing Page aparecerão aqui em tempo real.
+                  {mt.crEmptyDesc}
                 </p>
               </div>
             ) : (
@@ -5635,7 +5638,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                 : 'bg-slate-800 text-slate-400'
                             }`}
                           >
-                            {req.status === 'open' ? 'Aberto' : req.status === 'in_progress' ? 'Em Andamento' : req.status === 'completed' ? 'Concluído' : 'Cancelado'}
+                            {req.status === 'open' ? mt.crStatusOpen : req.status === 'in_progress' ? mt.crStatusInProgress : req.status === 'completed' ? mt.crStatusCompleted : mt.crStatusCancelled}
                           </span>
                         </div>
 
@@ -5667,14 +5670,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           )}
                           <div className="flex items-center gap-2">
                             <MapPin size={13} className="text-rose-400 shrink-0" />
-                            <span className="truncate text-slate-400 text-[11px]">{req.city || req.location || 'Local não indicado'}</span>
+                            <span className="truncate text-slate-400 text-[11px]">{req.city || req.location || mt.crUnknownLocation}</span>
                           </div>
                         </div>
                       </div>
 
                       <div className="pt-2 border-t border-white/5 space-y-2">
                         <div className="flex items-center justify-between text-[10px] text-slate-500">
-                          <span>Submetido: {new Date(req.createdAt).toLocaleDateString('pt-PT')}</span>
+                          <span>{mt.crSubmittedPrefix} {new Date(req.createdAt).toLocaleDateString(locale)}</span>
                           {req.estimatedBudget ? <span className="font-bold text-amber-400">{req.estimatedBudget}</span> : null}
                         </div>
 
@@ -5683,17 +5686,17 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             onClick={() => setSelectedClientRequestModal(req)}
                             className="flex-1 py-2 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 rounded-xl text-xs font-black uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            <Eye size={13} /> Ver Detalhes
+                            <Eye size={13} /> {mt.crViewDetailsBtn}
                           </button>
                           <button
                             onClick={async () => {
-                              if (confirm(`Deseja excluir o pedido de "${req.clientName}"?`)) {
+                              if (confirm(mt.crDeleteConfirm.replace('{name}', req.clientName))) {
                                 await deleteClientServiceRequest(req.id);
                                 setClientRequestsList(prev => prev.filter(r => r.id !== req.id));
                               }
                             }}
                             className="p-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 rounded-xl text-xs font-black transition-all cursor-pointer"
-                            title="Eliminar Pedido"
+                            title={mt.crDeleteTooltip}
                           >
                             <Trash2 size={14} />
                           </button>
@@ -5719,7 +5722,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                     {selectedClientRequestModal.projectTitle}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Submetido em {new Date(selectedClientRequestModal.createdAt).toLocaleString('pt-PT')}
+                    {mt.crModalSubmittedAt} {new Date(selectedClientRequestModal.createdAt).toLocaleString(locale)}
                   </p>
                 </div>
                 <button
@@ -5734,7 +5737,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 {/* Description */}
                 <div className="space-y-1.5 bg-slate-950/60 p-4 rounded-2xl border border-white/10">
                   <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                    <FileText size={13} /> Descrição da Obra / Serviço
+                    <FileText size={13} /> {mt.crModalDescTitle}
                   </span>
                   <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">
                     {selectedClientRequestModal.projectDescription}
@@ -5744,29 +5747,29 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 {/* Client Info Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-3 bg-slate-950/60 rounded-xl border border-white/5 space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-500">Nome do Cliente</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-500">{mt.crModalClientName}</span>
                     <p className="text-xs font-black text-white">{selectedClientRequestModal.clientName}</p>
                   </div>
                   <div className="p-3 bg-slate-950/60 rounded-xl border border-white/5 space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-500">Telemóvel</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-500">{mt.crModalPhone}</span>
                     <p className="text-xs font-mono font-bold text-emerald-400">
                       {selectedClientRequestModal.clientPhone ? (
                         <a href={`tel:${selectedClientRequestModal.clientPhone}`} className="hover:underline">{selectedClientRequestModal.clientPhone}</a>
-                      ) : 'Não fornecido'}
+                      ) : mt.crNotProvided}
                     </p>
                   </div>
                   <div className="p-3 bg-slate-950/60 rounded-xl border border-white/5 space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-500">Email</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-500">{mt.crModalEmail}</span>
                     <p className="text-xs font-bold text-amber-400 truncate">
                       {selectedClientRequestModal.clientEmail ? (
                         <a href={`mailto:${selectedClientRequestModal.clientEmail}`} className="hover:underline">{selectedClientRequestModal.clientEmail}</a>
-                      ) : 'Não fornecido'}
+                      ) : mt.crNotProvided}
                     </p>
                   </div>
                   <div className="p-3 bg-slate-950/60 rounded-xl border border-white/5 space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-500">Localização / Cidade</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-500">{mt.crModalLocation}</span>
                     <p className="text-xs font-bold text-white truncate">
-                      {selectedClientRequestModal.city || selectedClientRequestModal.location || 'Não especificado'}
+                      {selectedClientRequestModal.city || selectedClientRequestModal.location || mt.notSpecified}
                     </p>
                   </div>
                 </div>
@@ -5775,7 +5778,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 {selectedClientRequestModal.photos && selectedClientRequestModal.photos.length > 0 && (
                   <div className="space-y-2">
                     <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">
-                      Fotografias Anexadas ({selectedClientRequestModal.photos.length})
+                      {mt.crModalPhotos} ({selectedClientRequestModal.photos.length})
                     </span>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {selectedClientRequestModal.photos.map((photo, idx) => (
@@ -5788,7 +5791,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         >
                           <img
                             src={photo}
-                            alt={`Foto ${idx + 1}`}
+                            alt={`Photo ${idx + 1}`}
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                           />
@@ -5801,7 +5804,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 {/* Status changer */}
                 <div className="p-4 bg-slate-950 rounded-2xl border border-white/10 space-y-2">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Alterar Estado do Pedido
+                    {mt.crModalChangeStatus}
                   </span>
                   <div className="flex flex-wrap gap-2">
                     {(['open', 'in_progress', 'completed', 'cancelled'] as const).map((st) => (
@@ -5835,7 +5838,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             : 'bg-white/5 text-slate-400 hover:text-white'
                         }`}
                       >
-                        {st === 'open' ? 'Aberto' : st === 'in_progress' ? 'Em Andamento' : st === 'completed' ? 'Concluído' : 'Cancelado'}
+                        {st === 'open' ? mt.crStatusOpen : st === 'in_progress' ? mt.crStatusInProgress : st === 'completed' ? mt.crStatusCompleted : mt.crStatusCancelled}
                       </button>
                     ))}
                   </div>
@@ -5847,7 +5850,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   onClick={() => setSelectedClientRequestModal(null)}
                   className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider transition-all shadow-lg cursor-pointer"
                 >
-                  Fechar
+                  {mt.closeBtn}
                 </button>
               </div>
             </div>
@@ -6891,13 +6894,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
               <div className="space-y-3">
                 <label className="block text-xs font-bold text-slate-300">
-                  Descreva o motivo ou a informação que o utilizador precisa de ajustar:
+                  {mt.jobFeedbackLabel}
                 </label>
                 <textarea
                   rows={4}
                   value={jobFeedbackText}
                   onChange={e => setJobFeedbackText(e.target.value)}
-                  placeholder="Ex: Por favor indique se o alojamento está incluído e adicione um número de contacto direto..."
+                  placeholder={mt.jobFeedbackPlaceholder}
                   className="w-full bg-white/5 border border-white/10 rounded-2xl p-4 text-xs font-medium text-white outline-none focus:border-amber-500 transition-all resize-none"
                 />
               </div>
@@ -6907,13 +6910,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   onClick={() => { setJobFeedbackModal(null); setJobFeedbackText(''); }}
                   className="flex-1 py-3.5 bg-white/5 text-slate-300 rounded-xl font-black text-xs uppercase hover:bg-white/10"
                 >
-                  Cancelar
+                  {t.cancel}
                 </button>
                 <button
                   onClick={handleConfirmJobFeedback}
                   className="flex-1 py-3.5 bg-amber-500 text-slate-950 rounded-xl font-black text-xs uppercase hover:bg-amber-400 shadow-lg shadow-amber-500/20"
                 >
-                  Confirmar e Notificar Utilizador
+                  {mt.confirmNotifyBtn}
                 </button>
               </div>
             </div>
@@ -6929,7 +6932,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   {selectedCandidatePreview.photo_url ? (
                     <img 
                       src={selectedCandidatePreview.photo_url} 
-                      alt={selectedCandidatePreview.full_name || 'Candidato'} 
+                      alt={selectedCandidatePreview.full_name || mt.candidateSingular} 
                       className="w-16 h-16 rounded-2xl object-cover border-2 border-amber-500/50 shadow-lg"
                       referrerPolicy="no-referrer"
                     />
@@ -6940,7 +6943,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   )}
                   <div>
                     <h3 className="text-xl font-black text-white tracking-tight flex items-center gap-2">
-                      {selectedCandidatePreview.full_name || (selectedCandidatePreview as any).name || 'Candidato Sem Nome'}
+                      {selectedCandidatePreview.full_name || (selectedCandidatePreview as any).name || mt.noName}
                     </h3>
                     <p className="text-xs text-slate-400 font-mono flex items-center gap-1.5 mt-0.5">
                       <User size={13} className="text-amber-400" /> ID: {selectedCandidatePreview.id || 'N/A'}
@@ -6968,7 +6971,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         <Mail size={16} />
                       </div>
                       <div className="min-w-0">
-                        <span className="text-[10px] text-slate-400 uppercase font-black block">Email</span>
+                        <span className="text-[10px] text-slate-400 uppercase font-black block">{mt.candEmailLabel}</span>
                         <span className="font-medium text-white truncate block">{selectedCandidatePreview.email}</span>
                       </div>
                     </a>
@@ -6983,7 +6986,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         <Phone size={16} />
                       </div>
                       <div className="min-w-0">
-                        <span className="text-[10px] text-slate-400 uppercase font-black block">Telefone</span>
+                        <span className="text-[10px] text-slate-400 uppercase font-black block">{mt.candPhoneLabel}</span>
                         <span className="font-medium text-white truncate block">{selectedCandidatePreview.phone}</span>
                       </div>
                     </a>
@@ -6993,64 +6996,64 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 {/* Candidate attributes & badges */}
                 <div className="space-y-2 bg-slate-950/60 p-4 rounded-2xl border border-white/10">
                   <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 block mb-2">
-                    Informações e Qualificações
+                    {mt.candQualTitle}
                   </span>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                     {/* Residence permit */}
                     <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/5">
-                      <span className="text-slate-400 text-[11px]">Permissão de Residência:</span>
+                      <span className="text-slate-400 text-[11px]">{mt.candPermitLabel}</span>
                       {(selectedCandidatePreview.has_residence_permit ?? (selectedCandidatePreview as any).hasResidencePermit) ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                          Sim ✓
+                          {mt.yesCheck}
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-400">
-                          Não / Não indicado
+                          {mt.noNotIndicated}
                         </span>
                       )}
                     </div>
 
                     {/* Driver's license */}
                     <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/5">
-                      <span className="text-slate-400 text-[11px]">Carta de Condução:</span>
+                      <span className="text-slate-400 text-[11px]">{mt.candLicenseLabel}</span>
                       {(selectedCandidatePreview.has_drivers_license ?? (selectedCandidatePreview as any).hasDriversLicense) ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                          Sim ✓
+                          {mt.yesCheck}
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-400">
-                          Não / Não indicado
+                          {mt.noNotIndicated}
                         </span>
                       )}
                     </div>
 
                     {/* Construction experience */}
                     <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/5">
-                      <span className="text-slate-400 text-[11px]">Exp. em Construção:</span>
+                      <span className="text-slate-400 text-[11px]">{mt.candExpLabel}</span>
                       {(selectedCandidatePreview.has_construction_experience ?? (selectedCandidatePreview as any).hasConstructionExperience) ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                          Sim ✓
+                          {mt.yesCheck}
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-400">
-                          Não / Não indicado
+                          {mt.noNotIndicated}
                         </span>
                       )}
                     </div>
 
                     {/* Duration of experience */}
                     <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/5">
-                      <span className="text-slate-400 text-[11px]">Tempo de Experiência:</span>
+                      <span className="text-slate-400 text-[11px]">{mt.candExpTimeLabel}</span>
                       <span className="font-mono text-amber-400 font-bold">
-                        {selectedCandidatePreview.experience_duration || (selectedCandidatePreview as any).experienceDuration || 'Não especificado'} {selectedCandidatePreview.experience_duration ? 'anos' : ''}
+                        {selectedCandidatePreview.experience_duration || (selectedCandidatePreview as any).experienceDuration || mt.notSpecified} {selectedCandidatePreview.experience_duration ? mt.yearsUnit : ''}
                       </span>
                     </div>
 
                     {/* Document Type */}
                     {(selectedCandidatePreview.document_type || (selectedCandidatePreview as any).documentType) && (
                       <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/5 sm:col-span-2">
-                        <span className="text-slate-400 text-[11px]">Tipo de Documento:</span>
+                        <span className="text-slate-400 text-[11px]">{mt.candDocTypeLabel}</span>
                         <span className="font-semibold text-white">
                           {selectedCandidatePreview.document_type || (selectedCandidatePreview as any).documentType}
                         </span>
@@ -7063,7 +7066,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 {(selectedCandidatePreview.cover_letter || (selectedCandidatePreview as any).coverLetter || (selectedCandidatePreview as any).notes) && (
                   <div className="space-y-1.5 bg-slate-950/60 p-4 rounded-2xl border border-white/10">
                     <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                      <FileText size={13} /> Apresentação / Carta de Motivação
+                      <FileText size={13} /> {mt.candCoverLetterLabel}
                     </span>
                     <p className="text-xs text-slate-300 leading-relaxed italic whitespace-pre-wrap bg-slate-900 p-3 rounded-xl border border-white/5">
                       "{selectedCandidatePreview.cover_letter || (selectedCandidatePreview as any).coverLetter || (selectedCandidatePreview as any).notes}"
@@ -7078,7 +7081,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   onClick={() => setSelectedCandidatePreview(null)}
                   className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider transition-all shadow-lg"
                 >
-                  Fechar Ficha
+                  {mt.closeSheetBtn}
                 </button>
               </div>
             </div>

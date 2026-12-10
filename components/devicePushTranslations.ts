@@ -17,7 +17,13 @@ export interface DevicePushStrings {
   installAppIosBtn: string;
   activateNotificationsBtn: string;
 
-  // Global Push Prompt iOS & How to Enable
+  // Global Push Prompt iOS & Standard & How to Enable
+  promptTitle: string;
+  promptDesc: string;
+  promptAllowBtn: string;
+  promptLaterBtn: string;
+  promptDeniedTitle: string;
+  promptDeniedDesc: string;
   iosPromptTitle: string;
   iosPromptDesc: string;
   iosHowToInstallBtn: string;
@@ -66,6 +72,12 @@ const ptPT: DevicePushStrings = {
   installAppIosBtn: 'Instalar App (iOS)',
   activateNotificationsBtn: 'Ativar Notificações',
 
+  promptTitle: 'Ative as Notificações 🔔',
+  promptDesc: 'Receba alertas imediatos sobre orçamentos, aprovações, mensagens e pagamentos mesmo com a app fechada.',
+  promptAllowBtn: 'Ativar Agora',
+  promptLaterBtn: 'Agora não',
+  promptDeniedTitle: 'Notificações Bloqueadas 🔒',
+  promptDeniedDesc: 'As notificações estão desativadas no navegador. Desbloqueie em poucos segundos para não perder nenhum alerta.',
   iosPromptTitle: 'Instale a App para Receber Push no iPhone',
   iosPromptDesc: 'No iPhone/iPad, adicione o Átrios ao Ecrã Principal (menu Partilhar) e abra pelo ícone instalado para receber notificações mesmo com a app fechada.',
   iosHowToInstallBtn: 'Ver Como Instalar',
@@ -153,6 +165,7 @@ const ptBR: DevicePushStrings = {
   testPushBody: 'Se você está vendo esta mensagem na barra, este celular já recebe notificações mesmo fechado!',
   syncingBtn: 'Sincronizando...',
   activatingBtn: 'Ativando...',
+  promptDesc: 'Receba alertas imediatos sobre orçamentos, aprovações, mensagens e pagamentos mesmo com o app fechado.',
   iosPromptTitle: 'Instale o App para Receber Push no iPhone',
   iosPromptDesc: 'No iPhone/iPad, adicione o Átrios à Tela de Início (menu Compartilhar) e abra pelo ícone instalado para receber notificações mesmo com o app fechado.',
   importantLines: [
@@ -225,6 +238,12 @@ const enUS: DevicePushStrings = {
   installAppIosBtn: 'Install App (iOS)',
   activateNotificationsBtn: 'Enable Notifications',
 
+  promptTitle: 'Enable Notifications 🔔',
+  promptDesc: 'Receive instant alerts for estimates, approvals, messages, and updates even when the app is closed.',
+  promptAllowBtn: 'Enable Now',
+  promptLaterBtn: 'Not Now',
+  promptDeniedTitle: 'Notifications Blocked 🔒',
+  promptDeniedDesc: 'Notifications are currently blocked in your browser. Unblock them in seconds so you never miss an alert.',
   iosPromptTitle: 'Install the App for iPhone Push Alerts',
   iosPromptDesc: 'On iPhone/iPad, add Átrios to your Home Screen (Share menu) and open from the app icon to receive notifications even when closed.',
   iosHowToInstallBtn: 'How to Install',
@@ -320,6 +339,12 @@ const esES: DevicePushStrings = {
   installAppIosBtn: 'Instalar App (iOS)',
   activateNotificationsBtn: 'Activar Notificaciones',
 
+  promptTitle: 'Activa las Notificaciones 🔔',
+  promptDesc: 'Recibe alertas inmediatas sobre presupuestos, aprobaciones, mensajes y pagos incluso con la app cerrada.',
+  promptAllowBtn: 'Activar Ahora',
+  promptLaterBtn: 'Ahora no',
+  promptDeniedTitle: 'Notificaciones Bloqueadas 🔒',
+  promptDeniedDesc: 'Las notificaciones están bloqueadas en tu navegador. Desbloquéalas en pocos segundos para no perder ningún aviso.',
   iosPromptTitle: 'Instala la App para Recibir Push en iPhone',
   iosPromptDesc: 'En iPhone/iPad, añade Átrios a la Pantalla de Inicio (menú Compartir) y ábrela desde el icono para recibir notificaciones incluso cerrada.',
   iosHowToInstallBtn: 'Ver Cómo Instalar',
@@ -415,6 +440,12 @@ const frFR: DevicePushStrings = {
   installAppIosBtn: 'Installer l’App (iOS)',
   activateNotificationsBtn: 'Activer les Notifications',
 
+  promptTitle: 'Activez les Notifications 🔔',
+  promptDesc: 'Recevez des alertes instantanées sur les devis, approbations, messages et paiements même lorsque l’application est fermée.',
+  promptAllowBtn: 'Activer Maintenant',
+  promptLaterBtn: 'Plus tard',
+  promptDeniedTitle: 'Notifications Bloquées 🔒',
+  promptDeniedDesc: 'Les notifications sont bloquées dans votre navigateur. Débloquez-les en quelques secondes pour ne manquer aucune alerte.',
   iosPromptTitle: 'Installez l’App pour les Alertes sur iPhone',
   iosPromptDesc: 'Sur iPhone/iPad, ajoutez Átrios à l’Écran d’accueil (menu Partager) puis ouvrez depuis l’icône pour recevoir les notifications même fermée.',
   iosHowToInstallBtn: 'Comment Installer',
@@ -510,6 +541,12 @@ const itIT: DevicePushStrings = {
   installAppIosBtn: 'Installa App (iOS)',
   activateNotificationsBtn: 'Attiva Notifiche',
 
+  promptTitle: 'Attiva le Notifiche 🔔',
+  promptDesc: 'Ricevi avvisi immediati su preventivi, approvazioni, messaggi e pagamenti anche quando l’app è chiusa.',
+  promptAllowBtn: 'Attiva Ora',
+  promptLaterBtn: 'Non ora',
+  promptDeniedTitle: 'Notifiche Bloccate 🔒',
+  promptDeniedDesc: 'Le notifiche sono bloccate nel tuo browser. Sbloccale in pochi secondi per non perdere nessun avviso.',
   iosPromptTitle: 'Installa l’App per Ricevere Push su iPhone',
   iosPromptDesc: 'Su iPhone/iPad, aggiungi Átrios alla Schermata Home (menu Condividi) e aprila dall’icona per ricevere notifiche anche chiusa.',
   iosHowToInstallBtn: 'Come Installare',
@@ -605,6 +642,12 @@ const ruRU: DevicePushStrings = {
   installAppIosBtn: 'Установить (iOS)',
   activateNotificationsBtn: 'Включить уведомления',
 
+  promptTitle: 'Включите уведомления 🔔',
+  promptDesc: 'Получайте мгновенные оповещения о сметах, одобрениях, сообщениях и платежах даже при закрытом приложении.',
+  promptAllowBtn: 'Включить сейчас',
+  promptLaterBtn: 'Не сейчас',
+  promptDeniedTitle: 'Уведомления заблокированы 🔒',
+  promptDeniedDesc: 'Уведомления заблокированы в вашем браузере. Разблокируйте их за пару секунд, чтобы не пропускать важные оповещения.',
   iosPromptTitle: 'Установите приложение для Push на iPhone',
   iosPromptDesc: 'На iPhone/iPad добавьте Átrios на экран «Домой» (меню «Поделиться») и откройте с иконки, чтобы получать уведомления при закрытом приложении.',
   iosHowToInstallBtn: 'Как установить',
@@ -700,6 +743,12 @@ const hiIN: DevicePushStrings = {
   installAppIosBtn: 'ऐप इंस्टॉल करें (iOS)',
   activateNotificationsBtn: 'सूचनाएं सक्रिय करें',
 
+  promptTitle: 'सूचनाएं सक्रिय करें 🔔',
+  promptDesc: 'ऐप बंद होने पर भी एस्टिमेट, स्वीकृतियों, संदेशों और भुगतान के तुरंत अलर्ट प्राप्त करें।',
+  promptAllowBtn: 'अभी सक्रिय करें',
+  promptLaterBtn: 'अभी नहीं',
+  promptDeniedTitle: 'सूचनाएं ब्लॉक हैं 🔒',
+  promptDeniedDesc: 'आपके ब्राउज़र में सूचनाएं ब्लॉक हैं। कोई भी अलर्ट न चूकने के लिए इन्हें कुछ ही सेकंड में अनब्लॉक करें।',
   iosPromptTitle: 'iPhone पर पुश पाने के लिए ऐप इंस्टॉल करें',
   iosPromptDesc: 'iPhone/iPad पर, Átrios को होम स्क्रीन पर जोड़ें (शेयर मेनू) और बंद होने पर भी सूचनाएं पाने के लिए आइकन से खोलें।',
   iosHowToInstallBtn: 'इंस्टॉल कैसे करें',
@@ -795,6 +844,12 @@ const bnBD: DevicePushStrings = {
   installAppIosBtn: 'অ্যাপ ইনস্টল করুন (iOS)',
   activateNotificationsBtn: 'বিজ্ঞপ্তি চালু করুন',
 
+  promptTitle: 'বিজ্ঞপ্তি চালু করুন 🔔',
+  promptDesc: 'অ্যাপ বন্ধ থাকলেও এস্টিমেট, অনুমোদন, বার্তা এবং পেমেন্টের তাৎক্ষণিক সতর্কবার্তা পান।',
+  promptAllowBtn: 'এখনই চালু করুন',
+  promptLaterBtn: 'এখন নয়',
+  promptDeniedTitle: 'বিজ্ঞপ্তি ব্লক করা আছে 🔒',
+  promptDeniedDesc: 'আপনার ব্রাউজারে বিজ্ঞপ্তি ব্লক করা আছে। কোনো গুরুত্বপূর্ণ সতর্কবার্তা মিস না করতে কয়েক সেকেন্ডে আনব্লক করুন।',
   iosPromptTitle: 'iPhone-এ পুশ পেতে অ্যাপ ইনস্টল করুন',
   iosPromptDesc: 'iPhone/iPad-এ Átrios হোম স্ক্রিনে যোগ করুন (Share মেনু) এবং বন্ধ থাকলেও বিজ্ঞপ্তি পেতে আইকন থেকে খুলুন।',
   iosHowToInstallBtn: 'কীভাবে ইনস্টল করবেন',

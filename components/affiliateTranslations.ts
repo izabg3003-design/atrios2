@@ -153,6 +153,18 @@ export interface AffiliateTranslationSet {
   saveCommissionSettingsBtn: string;
   commissionSavedFeedback: string;
   paidOnLabel: string;
+
+  // Support Chat
+  chatButton: string;
+  chatTitle: string;
+  chatSubtitle: string;
+  chatPlaceholder: string;
+  chatSend: string;
+  chatEmpty: string;
+  chatSupportTeam: string;
+  chatYou: string;
+  chatTranslatedLabel: string;
+  chatAskQuestion: string;
 }
 
 const ptPT: AffiliateTranslationSet = {
@@ -296,7 +308,17 @@ const ptPT: AffiliateTranslationSet = {
   paymentNotePlaceholder: 'Ref. transferência / IBAN / MBWay (opcional)',
   saveCommissionSettingsBtn: 'Guardar Taxa & Dados',
   commissionSavedFeedback: 'Dados de comissão guardados!',
-  paidOnLabel: 'Pago em'
+  paidOnLabel: 'Pago em',
+  chatButton: 'Chat Suporte',
+  chatTitle: 'Chat com Suporte Átrios',
+  chatSubtitle: 'Tem alguma dúvida sobre comissões, links ou vendas? Fale connosco aqui.',
+  chatPlaceholder: 'Escreva a sua dúvida aqui...',
+  chatSend: 'Enviar',
+  chatEmpty: 'Ainda não existem mensagens. Envie a sua dúvida e responderemos em breve!',
+  chatSupportTeam: 'Suporte Átrios',
+  chatYou: 'Você',
+  chatTranslatedLabel: 'Traduzido automaticamente',
+  chatAskQuestion: 'Tirar Dúvida no Chat'
 };
 
 const ptBR: AffiliateTranslationSet = {
@@ -314,7 +336,8 @@ const ptBR: AffiliateTranslationSet = {
   masterConfirmDelete: 'Tem certeza que deseja excluir este afiliado e todo o histórico?',
   masterOnlyRegisterNotice: 'O cadastro de novos afiliados (Pessoa Física ou Lojas) é realizado exclusivamente pela administração Master.',
   saveCommissionSettingsBtn: 'Salvar Taxa & Dados',
-  commissionSavedFeedback: 'Dados de comissão salvos!'
+  commissionSavedFeedback: 'Dados de comissão salvos!',
+  chatSubtitle: 'Tem alguma dúvida sobre comissões, links ou vendas? Fale conosco aqui.'
 };
 
 const enUS: AffiliateTranslationSet = {
@@ -458,7 +481,17 @@ const enUS: AffiliateTranslationSet = {
   paymentNotePlaceholder: 'Transfer ref / payout note (optional)',
   saveCommissionSettingsBtn: 'Save Rate & Details',
   commissionSavedFeedback: 'Commission settings saved!',
-  paidOnLabel: 'Paid on'
+  paidOnLabel: 'Paid on',
+  chatButton: 'Support Chat',
+  chatTitle: 'Chat with Átrios Support',
+  chatSubtitle: 'Have a question about commissions, links, or sales? Message us here.',
+  chatPlaceholder: 'Write your question here...',
+  chatSend: 'Send',
+  chatEmpty: 'No messages yet. Send your question and we will reply shortly!',
+  chatSupportTeam: 'Átrios Support',
+  chatYou: 'You',
+  chatTranslatedLabel: 'Auto-translated',
+  chatAskQuestion: 'Ask via Chat'
 };
 
 const esES: AffiliateTranslationSet = {
@@ -602,7 +635,17 @@ const esES: AffiliateTranslationSet = {
   paymentNotePlaceholder: 'Ref. transferencia / nota (opcional)',
   saveCommissionSettingsBtn: 'Guardar Tasa y Datos',
   commissionSavedFeedback: '¡Datos de comisión guardados!',
-  paidOnLabel: 'Pagado el'
+  paidOnLabel: 'Pagado el',
+  chatButton: 'Chat de Soporte',
+  chatTitle: 'Chat con Soporte Átrios',
+  chatSubtitle: '¿Tienes dudas sobre comisiones, enlaces o ventas? Escríbenos aquí.',
+  chatPlaceholder: 'Escribe tu duda aquí...',
+  chatSend: 'Enviar',
+  chatEmpty: 'Aún no hay mensajes. ¡Envía tu duda y te responderemos pronto!',
+  chatSupportTeam: 'Soporte Átrios',
+  chatYou: 'Tú',
+  chatTranslatedLabel: 'Traducido automáticamente',
+  chatAskQuestion: 'Consultar por Chat'
 };
 
 const frFR: AffiliateTranslationSet = {
@@ -746,7 +789,17 @@ const frFR: AffiliateTranslationSet = {
   paymentNotePlaceholder: 'Réf. virement / note (optionnel)',
   saveCommissionSettingsBtn: 'Enregistrer Taux & RIB',
   commissionSavedFeedback: 'Paramètres de commission enregistrés !',
-  paidOnLabel: 'Payée le'
+  paidOnLabel: 'Payée le',
+  chatButton: 'Chat Support',
+  chatTitle: 'Chat avec le Support Átrios',
+  chatSubtitle: 'Une question sur vos commissions, liens ou ventes ? Écrivez-nous ici.',
+  chatPlaceholder: 'Écrivez votre question ici...',
+  chatSend: 'Envoyer',
+  chatEmpty: 'Aucun message pour le moment. Envoyez votre question et nous vous répondrons rapidement !',
+  chatSupportTeam: 'Support Átrios',
+  chatYou: 'Vous',
+  chatTranslatedLabel: 'Traduit automatiquement',
+  chatAskQuestion: 'Poser une question'
 };
 
 const itIT: AffiliateTranslationSet = {
@@ -890,7 +943,17 @@ const itIT: AffiliateTranslationSet = {
   paymentNotePlaceholder: 'Rif. bonifico / nota (opzionale)',
   saveCommissionSettingsBtn: 'Salva Percentuale e Dati',
   commissionSavedFeedback: 'Impostazioni commissione salvate!',
-  paidOnLabel: 'Pagata il'
+  paidOnLabel: 'Pagata il',
+  chatButton: 'Chat Supporto',
+  chatTitle: 'Chat con Supporto Átrios',
+  chatSubtitle: 'Hai domande su commissioni, link o vendite? Scrivici qui.',
+  chatPlaceholder: 'Scrivi qui la tua domanda...',
+  chatSend: 'Invia',
+  chatEmpty: 'Nessun messaggio ancora. Invia la tua domanda e ti risponderemo presto!',
+  chatSupportTeam: 'Supporto Átrios',
+  chatYou: 'Tu',
+  chatTranslatedLabel: 'Tradotto automaticamente',
+  chatAskQuestion: 'Chiedi in Chat'
 };
 
 const ruRU: AffiliateTranslationSet = {
@@ -1034,7 +1097,17 @@ const ruRU: AffiliateTranslationSet = {
   paymentNotePlaceholder: 'Номер перевода / заметка (необяз.)',
   saveCommissionSettingsBtn: 'Сохранить ставку и реквизиты',
   commissionSavedFeedback: 'Настройки комиссии сохранены!',
-  paidOnLabel: 'Выплачено'
+  paidOnLabel: 'Выплачено',
+  chatButton: 'Чат поддержки',
+  chatTitle: 'Чат с поддержкой Átrios',
+  chatSubtitle: 'Есть вопросы о комиссиях, ссылках или продажах? Напишите нам здесь.',
+  chatPlaceholder: 'Напишите ваш вопрос здесь...',
+  chatSend: 'Отправить',
+  chatEmpty: 'Сообщений пока нет. Отправьте ваш вопрос, и мы скоро ответим!',
+  chatSupportTeam: 'Поддержка Átrios',
+  chatYou: 'Вы',
+  chatTranslatedLabel: 'Автоматический перевод',
+  chatAskQuestion: 'Задать вопрос в чате'
 };
 
 const hiIN: AffiliateTranslationSet = {
@@ -1178,7 +1251,17 @@ const hiIN: AffiliateTranslationSet = {
   paymentNotePlaceholder: 'ट्रांसफर संदर्भ / नोट (वैकल्पिक)',
   saveCommissionSettingsBtn: 'दर और विवरण सहेजें',
   commissionSavedFeedback: 'कमीशन विवरण सहेजे गए!',
-  paidOnLabel: 'भुगतान तिथि'
+  paidOnLabel: 'भुगतान तिथि',
+  chatButton: 'सहायता चैट',
+  chatTitle: 'Átrios सहायता के साथ चैट करें',
+  chatSubtitle: 'कमीशन, लिंक या बिक्री के बारे में कोई सवाल है? हमें यहाँ लिखें।',
+  chatPlaceholder: 'यहाँ अपना सवाल लिखें...',
+  chatSend: 'भेजें',
+  chatEmpty: 'अभी कोई संदेश नहीं है। अपना सवाल भेजें और हम जल्द जवाब देंगे!',
+  chatSupportTeam: 'Átrios सहायता',
+  chatYou: 'आप',
+  chatTranslatedLabel: 'स्वचालित अनुवाद',
+  chatAskQuestion: 'चैट पर पूछें'
 };
 
 const bnBD: AffiliateTranslationSet = {
@@ -1322,7 +1405,17 @@ const bnBD: AffiliateTranslationSet = {
   paymentNotePlaceholder: 'ট্রান্সফার রেফারেন্স / নোট (ঐচ্ছিক)',
   saveCommissionSettingsBtn: 'হার ও তথ্য সংরক্ষণ করুন',
   commissionSavedFeedback: 'কমিশন তথ্য সংরক্ষিত হয়েছে!',
-  paidOnLabel: 'পরিশোধের তারিখ'
+  paidOnLabel: 'পরিশোধের তারিখ',
+  chatButton: 'সাপোর্ট চ্যাট',
+  chatTitle: 'Átrios সাপোর্টের সাথে চ্যাট',
+  chatSubtitle: 'কমিশন, লিঙ্ক বা বিক্রয় নিয়ে কোনো প্রশ্ন আছে? এখানে আমাদের মেসেজ করুন।',
+  chatPlaceholder: 'আপনার প্রশ্নটি এখানে লিখুন...',
+  chatSend: 'পাঠান',
+  chatEmpty: 'এখনো কোনো বার্তা নেই। আপনার প্রশ্ন পাঠান, আমরা দ্রুত উত্তর দেব!',
+  chatSupportTeam: 'Átrios সাপোর্ট',
+  chatYou: 'আপনি',
+  chatTranslatedLabel: 'স্বয়ংক্রিয়ভাবে অনূদিত',
+  chatAskQuestion: 'চ্যাটে জিজ্ঞাসা করুন'
 };
 
 export const affiliateTranslations: Record<Locale, AffiliateTranslationSet> = {

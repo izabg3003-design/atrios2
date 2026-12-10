@@ -1119,6 +1119,171 @@ async function startServer() {
   // =========================================================================
   const affiliatesDataFilePath = path.join(process.cwd(), "affiliates_data.json");
   const AFFILIATES_APP_SETTINGS_ID = "affiliates_registry_v1";
+  const affiliateChatFilePath = path.join(process.cwd(), "affiliates_chat.json");
+  const AFFILIATE_CHAT_SETTINGS_ID = "affiliate_chat_messages_v1";
+
+  interface AffiliateChatMessageRecord {
+    id: string;
+    companyId: string; // canonical: affiliate_<id>
+    affiliateId: string;
+    senderRole: "user" | "master";
+    content: string;
+    translatedContent?: string;
+    timestamp: string;
+    read: boolean;
+  }
+
+  let cachedAffiliateChat: AffiliateChatMessageRecord[] | null = null;
+  let lastAffChatSyncMs = 0;
+
+  const readLocalAffiliateChat = (): AffiliateChatMessageRecord[] => {
+    try {
+      if (fs.existsSync(affiliateChatFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(affiliateChatFilePath, "utf8"));
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  };
+
+  const mergeAffiliateChatLists = (
+    aList: AffiliateChatMessageRecord[],
+    bList: AffiliateChatMessageRecord[]
+  ): AffiliateChatMessageRecord[] => {
+    const map = new Map<string, AffiliateChatMessageRecord>();
+    [...aList, ...bList].forEach((m) => {
+      if (!m?.id || !m?.companyId) return;
+      const prev = map.get(m.id);
+      if (!prev) {
+        map.set(m.id, m);
+      } else {
+        map.set(m.id, {
+          ...prev,
+          ...m,
+          read: Boolean(prev.read || m.read),
+          translatedContent: m.translatedContent || prev.translatedContent
+        });
+      }
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+    );
+  };
+
+  const mapSupabaseRowToAffChat = (row: any): AffiliateChatMessageRecord | null => {
+    if (!row?.id) return null;
+    const rawCompId = String(row.companyId || row.company_id || row.companyid || "").trim();
+    if (!rawCompId.startsWith("affiliate_")) return null;
+    const affiliateId = rawCompId.replace(/^affiliate_/, "");
+    return {
+      id: String(row.id),
+      companyId: rawCompId,
+      affiliateId,
+      senderRole: String(row.senderRole || row.sender_role || row.senderrole || "user").toLowerCase() === "master" ? "master" : "user",
+      content: String(row.content || ""),
+      ...(row.translatedContent || row.translated_content || row.translatedcontent
+        ? { translatedContent: String(row.translatedContent || row.translated_content || row.translatedcontent) }
+        : {}),
+      timestamp: String(row.timestamp || row.created_at || new Date().toISOString()),
+      read: Boolean(row.read)
+    };
+  };
+
+  const loadAffiliateChatMessages = async (forceCloud = false): Promise<AffiliateChatMessageRecord[]> => {
+    const localList = readLocalAffiliateChat();
+    const now = Date.now();
+    if (!forceCloud && cachedAffiliateChat && now - lastAffChatSyncMs < 4000) {
+      return cachedAffiliateChat;
+    }
+
+    let cloudList: AffiliateChatMessageRecord[] = [];
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const [settingsRes, msgRes] = await Promise.all([
+          supabase.from("app_settings").select("config_data").eq("id", AFFILIATE_CHAT_SETTINGS_ID).maybeSingle(),
+          supabase.from("messages").select("*").like("companyId", "affiliate_%")
+        ]);
+
+        let settingsMsgs: AffiliateChatMessageRecord[] = [];
+        if (settingsRes.data?.config_data) {
+          const parsed = typeof settingsRes.data.config_data === "string"
+            ? JSON.parse(settingsRes.data.config_data)
+            : settingsRes.data.config_data;
+          if (Array.isArray(parsed)) settingsMsgs = parsed;
+        }
+
+        let tableRows = Array.isArray(msgRes.data) ? msgRes.data : [];
+        if (msgRes.error) {
+          const altRes = await supabase.from("messages").select("*").like("company_id", "affiliate_%");
+          if (!altRes.error && Array.isArray(altRes.data)) {
+            tableRows = altRes.data;
+          }
+        }
+        const tableMsgs = tableRows
+          .map(mapSupabaseRowToAffChat)
+          .filter((x): x is AffiliateChatMessageRecord => Boolean(x));
+
+        cloudList = mergeAffiliateChatLists(settingsMsgs, tableMsgs);
+      } catch (e) {
+        console.warn("[Affiliates Chat] Cloud load warning:", e);
+      }
+    }
+
+    const merged = mergeAffiliateChatLists(localList, cloudList);
+    cachedAffiliateChat = merged;
+    lastAffChatSyncMs = now;
+    try {
+      fs.writeFileSync(affiliateChatFilePath, JSON.stringify(merged, null, 2), "utf8");
+    } catch {}
+    return merged;
+  };
+
+  const saveAffiliateChatMessages = async (
+    msgs: AffiliateChatMessageRecord[],
+    upsertedMsg?: AffiliateChatMessageRecord
+  ) => {
+    const trimmed = msgs.slice(-2000);
+    cachedAffiliateChat = trimmed;
+    lastAffChatSyncMs = Date.now();
+    try {
+      fs.writeFileSync(affiliateChatFilePath, JSON.stringify(trimmed, null, 2), "utf8");
+    } catch {}
+
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        await supabase.from("app_settings").upsert({
+          id: AFFILIATE_CHAT_SETTINGS_ID,
+          config_data: JSON.stringify(trimmed),
+          updated_at: new Date().toISOString()
+        });
+      } catch {}
+
+      if (upsertedMsg) {
+        try {
+          const { error: camelErr } = await supabase.from("messages").upsert({
+            id: upsertedMsg.id,
+            companyId: upsertedMsg.companyId,
+            senderRole: upsertedMsg.senderRole,
+            content: upsertedMsg.content,
+            translatedContent: upsertedMsg.translatedContent || upsertedMsg.content,
+            timestamp: upsertedMsg.timestamp,
+            read: upsertedMsg.read
+          });
+          if (camelErr && /column|schema/i.test(camelErr.message)) {
+            await supabase.from("messages").upsert({
+              id: upsertedMsg.id,
+              company_id: upsertedMsg.companyId,
+              sender_role: upsertedMsg.senderRole,
+              content: upsertedMsg.content,
+              translated_content: upsertedMsg.translatedContent || upsertedMsg.content,
+              timestamp: upsertedMsg.timestamp,
+              read: upsertedMsg.read
+            });
+          }
+        } catch {}
+      }
+    }
+  };
 
   interface AffiliateRecord {
     id: string;
@@ -5729,6 +5894,265 @@ async function startServer() {
         }
       }
       await saveAffiliatesStore(store);
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // =========================================================================
+  // CHAT DE SUPORTE PARA AFILIADOS (Afiliado <-> Master, com Tradução & Push)
+  // =========================================================================
+  app.get("/api/affiliates/chat", async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const payload = token ? verifyAuthToken(token) : null;
+      if (!payload || (payload.role !== "affiliate" && payload.role !== "master")) {
+        return res.status(401).json({ success: false, error: "Autenticação necessária." });
+      }
+      const requestedId = String(req.query.affiliateId || "").trim();
+      const targetAffId = payload.role === "master" ? requestedId : String(payload.affiliateId || requestedId);
+      if (!targetAffId) {
+        return res.status(400).json({ success: false, error: "affiliateId obrigatório." });
+      }
+      const allMsgs = await loadAffiliateChatMessages(true);
+      const threadMsgs = allMsgs.filter(
+        (m) => m.affiliateId === targetAffId || m.companyId === `affiliate_${targetAffId}`
+      );
+      const viewerRole = payload.role === "master" ? "master" : "user";
+      const unreadCount = threadMsgs.filter((m) => m.senderRole !== viewerRole && !m.read).length;
+      return res.json({ success: true, messages: threadMsgs, unreadCount });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post("/api/affiliates/chat", async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const payload = token ? verifyAuthToken(token) : null;
+      if (!payload || payload.role !== "affiliate" || !payload.affiliateId) {
+        return res.status(401).json({ success: false, error: "Autenticação de afiliado necessária." });
+      }
+      const content = String(req.body?.content || "").trim().slice(0, 4000);
+      const clientLocale = String(req.body?.locale || "").trim() || "pt-PT";
+      if (!content) {
+        return res.status(400).json({ success: false, error: "Mensagem vazia." });
+      }
+
+      const affId = String(payload.affiliateId);
+      const store = await loadAffiliatesStore(true);
+      const aff = store.affiliates.find((a) => String(a.id) === affId);
+      if (!aff) {
+        return res.status(404).json({ success: false, error: "Afiliado não encontrado." });
+      }
+
+      let translatedForMaster = content;
+      if (!clientLocale.toLowerCase().startsWith("pt")) {
+        try {
+          const tr = await Promise.race([
+            translateText({ text: content, sourceLang: clientLocale, targetLang: "pt-PT", context: "general" }),
+            new Promise<string>((resolve) => setTimeout(() => resolve(content), 4500))
+          ]);
+          if (tr && typeof tr === "string" && tr.trim()) {
+            translatedForMaster = tr.trim();
+          }
+        } catch {}
+      }
+
+      const msg: AffiliateChatMessageRecord = {
+        id: `affmsg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+        companyId: `affiliate_${aff.id}`,
+        affiliateId: aff.id,
+        senderRole: "user",
+        content,
+        translatedContent: translatedForMaster,
+        timestamp: new Date().toISOString(),
+        read: false
+      };
+
+      const allMsgs = await loadAffiliateChatMessages(true);
+      allMsgs.push(msg);
+      await saveAffiliateChatMessages(allMsgs, msg);
+
+      const displayName = aff.type === "store" ? (aff.storeName || aff.name) : aff.name;
+      if (dispatchPushBroadcastRef) {
+        try {
+          await dispatchPushBroadcastRef(
+            `💬 Mensagem do Afiliado: ${displayName}`,
+            translatedForMaster,
+            "master",
+            {
+              type: "affiliate_chat",
+              companyId: `affiliate_${aff.id}`,
+              affiliateId: aff.id,
+              email: aff.email,
+              url: "/?view=master",
+              sourceLang: "pt",
+              tag: `aff-chat-${aff.id}`
+            }
+          );
+        } catch {}
+      }
+
+      return res.json({ success: true, message: msg });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post("/api/affiliates/chat/read", async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const payload = token ? verifyAuthToken(token) : null;
+      if (!payload || payload.role !== "affiliate" || !payload.affiliateId) {
+        return res.status(401).json({ success: false, error: "Autenticação necessária." });
+      }
+      const affId = String(payload.affiliateId);
+      const allMsgs = await loadAffiliateChatMessages(true);
+      let changed = false;
+      const updated = allMsgs.map((m) => {
+        if ((m.affiliateId === affId || m.companyId === `affiliate_${affId}`) && m.senderRole === "master" && !m.read) {
+          changed = true;
+          return { ...m, read: true };
+        }
+        return m;
+      });
+      if (changed) {
+        await saveAffiliateChatMessages(updated);
+        if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+          try {
+            await supabase.from("messages").update({ read: true }).eq("companyId", `affiliate_${affId}`).eq("senderRole", "master");
+          } catch {}
+        }
+      }
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.get("/api/master/affiliates/chats", requireMasterAuth, async (req, res) => {
+    try {
+      const allMsgs = await loadAffiliateChatMessages(true);
+      return res.json({ success: true, messages: allMsgs });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post("/api/master/affiliates/:id/chat", requireMasterAuth, async (req, res) => {
+    try {
+      const affId = String(req.params.id || "").trim();
+      const content = String(req.body?.content || "").trim().slice(0, 4000);
+      const masterLocale = String(req.body?.locale || "pt-PT").trim();
+      if (!affId || !content) {
+        return res.status(400).json({ success: false, error: "ID e mensagem são obrigatórios." });
+      }
+
+      const store = await loadAffiliatesStore(true);
+      const aff = store.affiliates.find((a) => String(a.id) === affId);
+      if (!aff) {
+        return res.status(404).json({ success: false, error: "Afiliado não encontrado." });
+      }
+
+      const targetLocale = aff.locale || "pt-PT";
+      let translatedForAffiliate = content;
+      const srcShort = masterLocale.toLowerCase().startsWith("pt") ? "pt" : "auto";
+      const tgtShort = normalizeLangCode(targetLocale);
+      if (tgtShort !== (masterLocale.toLowerCase().startsWith("pt") ? "pt" : masterLocale.toLowerCase().split("-")[0])) {
+        try {
+          const tr = await Promise.race([
+            translateText({ text: content, sourceLang: srcShort, targetLang: targetLocale, context: "general" }),
+            new Promise<string>((resolve) => setTimeout(() => resolve(content), 4500))
+          ]);
+          if (tr && typeof tr === "string" && tr.trim()) {
+            translatedForAffiliate = tr.trim();
+          }
+        } catch {}
+      }
+
+      const msg: AffiliateChatMessageRecord = {
+        id: `affmsg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+        companyId: `affiliate_${aff.id}`,
+        affiliateId: aff.id,
+        senderRole: "master",
+        content,
+        translatedContent: translatedForAffiliate,
+        timestamp: new Date().toISOString(),
+        read: false
+      };
+
+      const allMsgs = await loadAffiliateChatMessages(true);
+      allMsgs.push(msg);
+      await saveAffiliateChatMessages(allMsgs, msg);
+
+      const affTargetId = `affiliate_${aff.id}`;
+      if (dispatchPushBroadcastRef) {
+        try {
+          await dispatchPushBroadcastRef(
+            "💬 Nova Mensagem de Suporte Átrios",
+            content,
+            affTargetId,
+            {
+              companyId: affTargetId,
+              affiliateId: aff.id,
+              email: aff.email,
+              phone: aff.phone || "",
+              type: "affiliate_chat_reply",
+              sourceLang: srcShort,
+              url: "/?view=affiliate",
+              tag: `aff-chat-reply-${aff.id}`
+            }
+          );
+        } catch {}
+      }
+
+      return res.json({ success: true, message: msg });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post("/api/master/affiliates/:id/chat/read", requireMasterAuth, async (req, res) => {
+    try {
+      const affId = String(req.params.id || "").trim();
+      const allMsgs = await loadAffiliateChatMessages(true);
+      let changed = false;
+      const updated = allMsgs.map((m) => {
+        if ((m.affiliateId === affId || m.companyId === `affiliate_${affId}`) && m.senderRole === "user" && !m.read) {
+          changed = true;
+          return { ...m, read: true };
+        }
+        return m;
+      });
+      if (changed) {
+        await saveAffiliateChatMessages(updated);
+        if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+          try {
+            await supabase.from("messages").update({ read: true }).eq("companyId", `affiliate_${affId}`).eq("senderRole", "user");
+          } catch {}
+        }
+      }
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.delete("/api/master/affiliates/:id/chat", requireMasterAuth, async (req, res) => {
+    try {
+      const affId = String(req.params.id || "").trim();
+      const allMsgs = await loadAffiliateChatMessages(true);
+      const remaining = allMsgs.filter(
+        (m) => m.affiliateId !== affId && m.companyId !== `affiliate_${affId}`
+      );
+      await saveAffiliateChatMessages(remaining);
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        try {
+          await supabase.from("messages").delete().eq("companyId", `affiliate_${affId}`);
+        } catch {}
+      }
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message });

@@ -28,13 +28,19 @@ import {
   Lock,
   Euro,
   Percent,
-  CreditCard
+  CreditCard,
+  MessageSquare,
+  Send,
+  X,
+  Headphones,
+  Loader2
 } from 'lucide-react';
-import { Affiliate, AffiliateReferral, AffiliateStats, AffiliateSubscriptionStatus, AffiliateType } from '../types';
+import { Affiliate, AffiliateReferral, AffiliateStats, AffiliateSubscriptionStatus, AffiliateType, SupportMessage } from '../types';
 import { Locale } from '../translations';
 import { LOCALE_OPTIONS } from './landingExtendedTranslations';
 import { getAffiliateStrings } from './affiliateTranslations';
 import { generateQrCodeForUrl, getAppPublicOrigin } from '../services/qrcode';
+import { translateChatMessageCached, getCachedChatTranslation, normalizeChatLang } from '../services/gemini';
 import {
   registerPushSubscription,
   getDevicePushStatus,
@@ -124,6 +130,14 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | AffiliateSubscriptionStatus>('all');
   const [pushStatus, setPushStatus] = useState<DevicePushStatus | null>(null);
   const [isActivatingPush, setIsActivatingPush] = useState(false);
+
+  // Affiliate Support Chat State
+  const [showChat, setShowChat] = useState(false);
+  const [chatMessages, setChatMessages] = useState<SupportMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [isSendingChat, setIsSendingChat] = useState(false);
+  const [chatTranslations, setChatTranslations] = useState<Record<string, string>>({});
+  const chatScrollRef = useRef<HTMLDivElement>(null);
 
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
@@ -231,6 +245,35 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
     }
   };
 
+  const loadChatMessages = async (activeToken: string) => {
+    if (!activeToken) return;
+    try {
+      const res = await fetch('/api/affiliates/chat', {
+        headers: { Authorization: `Bearer ${activeToken}` },
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.messages)) {
+          setChatMessages(data.messages);
+        }
+      }
+    } catch {}
+  };
+
+  const markChatRead = async (activeToken: string) => {
+    if (!activeToken) return;
+    try {
+      await fetch('/api/affiliates/chat/read', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeToken}` }
+      });
+      setChatMessages((prev) =>
+        prev.map((m) => (m.senderRole === 'master' ? { ...m, read: true } : m))
+      );
+    } catch {}
+  };
+
   useEffect(() => {
     if (token && affiliate?.id) {
       setAuthSession({
@@ -240,6 +283,7 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
         email: affiliate.email
       });
       void loadDashboard(token, affiliate.id);
+      void loadChatMessages(token);
 
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
         void registerAffiliatePush(affiliate, localeRef.current, false);
@@ -251,6 +295,127 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
       return () => clearInterval(pollTimer);
     }
   }, [token, affiliate?.id]);
+
+  useEffect(() => {
+    if (!token || !affiliate?.id) return;
+    const chatPollMs = showChat ? 4000 : 12000;
+    const timer = setInterval(() => {
+      void loadChatMessages(token);
+    }, chatPollMs);
+    return () => clearInterval(timer);
+  }, [token, affiliate?.id, showChat]);
+
+  useEffect(() => {
+    if (showChat && token) {
+      void markChatRead(token);
+      setTimeout(() => {
+        chatScrollRef.current?.scrollTo({
+          top: chatScrollRef.current.scrollHeight,
+          behavior: 'smooth'
+        });
+      }, 80);
+    }
+  }, [showChat, chatMessages.length, token]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const targetLang = normalizeChatLang(locale);
+    const masterMsgs = chatMessages.filter((m) => m.senderRole === 'master' && m.content?.trim());
+    if (masterMsgs.length === 0) return;
+
+    const immediate: Record<string, string> = {};
+    const pending: SupportMessage[] = [];
+
+    masterMsgs.forEach((m) => {
+      const cacheKey = `${m.id}::${targetLang}`;
+      if (
+        affiliate?.locale &&
+        normalizeChatLang(affiliate.locale) === targetLang &&
+        m.translatedContent &&
+        m.translatedContent !== m.content
+      ) {
+        immediate[cacheKey] = m.translatedContent;
+        return;
+      }
+      const cached = getCachedChatTranslation(m.id, locale, m.content);
+      if (cached) {
+        immediate[cacheKey] = cached;
+      } else {
+        pending.push(m);
+      }
+    });
+
+    if (Object.keys(immediate).length > 0) {
+      setChatTranslations((prev) => ({ ...prev, ...immediate }));
+    }
+
+    if (pending.length > 0) {
+      Promise.all(
+        pending.map(async (m) => {
+          const cacheKey = `${m.id}::${targetLang}`;
+          const tr = await translateChatMessageCached(m.id, m.content, locale, 'auto');
+          return { cacheKey, tr };
+        })
+      )
+        .then((results) => {
+          if (cancelled) return;
+          const updates: Record<string, string> = {};
+          results.forEach(({ cacheKey, tr }) => {
+            if (tr) updates[cacheKey] = tr;
+          });
+          if (Object.keys(updates).length > 0) {
+            setChatTranslations((prev) => ({ ...prev, ...updates }));
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chatMessages, locale, affiliate?.locale]);
+
+  const handleSendChatMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = chatInput.trim();
+    if (!token || !trimmed || isSendingChat) return;
+
+    setChatInput('');
+    setIsSendingChat(true);
+    try {
+      const res = await fetch('/api/affiliates/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ content: trimmed, locale })
+      });
+      const data = await res.json();
+      if (res.ok && data?.success && data.message) {
+        setChatMessages((prev) =>
+          prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
+        );
+        setTimeout(() => {
+          chatScrollRef.current?.scrollTo({
+            top: chatScrollRef.current.scrollHeight,
+            behavior: 'smooth'
+          });
+        }, 60);
+      } else {
+        setChatInput(trimmed);
+      }
+    } catch {
+      setChatInput(trimmed);
+    } finally {
+      setIsSendingChat(false);
+    }
+  };
+
+  const unreadChatCount = useMemo(
+    () => chatMessages.filter((m) => m.senderRole === 'master' && !m.read).length,
+    [chatMessages]
+  );
 
   const handleLocaleSwitch = async (nextLocale: Locale) => {
     onLocaleChange(nextLocale);
@@ -473,14 +638,29 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
             </div>
 
             {affiliate && (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors cursor-pointer"
-              >
-                <LogOut size={14} />
-                <span className="hidden sm:inline">{at.logout}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowChat(true)}
+                  className="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0b1329] hover:bg-[#15203f] text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <MessageSquare size={14} className="text-amber-400" />
+                  <span className="hidden sm:inline">{at.chatButton}</span>
+                  {unreadChatCount > 0 && (
+                    <span className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#ff5722] text-white text-[10px] font-black tabular-nums">
+                      +{unreadChatCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <LogOut size={14} />
+                  <span className="hidden sm:inline">{at.logout}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -590,15 +770,31 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => token && loadDashboard(token, affiliate.id)}
-                disabled={isLoadingDashboard}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black uppercase tracking-wider transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-              >
-                <RefreshCw size={14} className={isLoadingDashboard ? 'animate-spin' : ''} />
-                <span>{at.refresh}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowChat(true)}
+                  className="relative inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0b1329] hover:bg-[#15203f] text-white text-xs font-black uppercase tracking-wider transition-colors cursor-pointer shrink-0"
+                >
+                  <Headphones size={14} className="text-amber-400" />
+                  <span>{at.chatAskQuestion}</span>
+                  {unreadChatCount > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#ff5722] text-white text-[10px] font-black tabular-nums">
+                      +{unreadChatCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => token && loadDashboard(token, affiliate.id)}
+                  disabled={isLoadingDashboard}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black uppercase tracking-wider transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw size={14} className={isLoadingDashboard ? 'animate-spin' : ''} />
+                  <span>{at.refresh}</span>
+                </button>
+              </div>
             </div>
 
             {/* Push Notification Activation Card */}
@@ -941,6 +1137,134 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
           </div>
         )}
       </main>
+
+      {/* Affiliate Support Chat Launcher & Drawer */}
+      {affiliate && token && (
+        <>
+          {!showChat && (
+            <button
+              type="button"
+              onClick={() => setShowChat(true)}
+              className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#0b1329] hover:bg-[#15203f] text-white shadow-xl border border-white/15 text-xs font-black uppercase tracking-wider transition-all hover:scale-105 cursor-pointer"
+            >
+              <MessageSquare size={18} className="text-amber-400" />
+              <span>{at.chatButton}</span>
+              {unreadChatCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[#ff5722] text-white text-[10px] font-black tabular-nums animate-pulse">
+                  +{unreadChatCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {showChat && (
+            <div className="fixed inset-0 sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[420px] sm:h-[600px] sm:max-h-[82vh] z-50 bg-white sm:rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+              <div className="bg-[#0b1329] text-white px-5 py-4 flex items-start justify-between gap-3 shrink-0">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0">
+                    <Headphones size={20} />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black tracking-tight truncate">{at.chatTitle}</h3>
+                    <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">{at.chatSubtitle}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowChat(false)}
+                  aria-label={at.close}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div
+                ref={chatScrollRef}
+                className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-slate-50"
+              >
+                {chatMessages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10 space-y-2.5">
+                    <div className="w-12 h-12 rounded-2xl bg-slate-200/80 text-slate-500 flex items-center justify-center">
+                      <MessageSquare size={22} />
+                    </div>
+                    <p className="text-xs font-semibold text-slate-600 leading-relaxed max-w-xs">
+                      {at.chatEmpty}
+                    </p>
+                  </div>
+                ) : (
+                  chatMessages.map((msg) => {
+                    const isSelf = msg.senderRole === 'user';
+                    const targetLang = normalizeChatLang(locale);
+                    const cachedTr = chatTranslations[`${msg.id}::${targetLang}`];
+                    const serverLocalized =
+                      affiliate.locale &&
+                      normalizeChatLang(affiliate.locale) === targetLang &&
+                      msg.translatedContent &&
+                      msg.translatedContent !== msg.content
+                        ? msg.translatedContent
+                        : '';
+                    const displayText = isSelf ? msg.content : (cachedTr || serverLocalized || msg.content);
+                    const showTranslatedNote = !isSelf && displayText !== msg.content;
+                    return (
+                      <div key={msg.id} className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1 px-1">
+                          {isSelf ? at.chatYou : at.chatSupportTeam}
+                        </span>
+                        <div
+                          title={showTranslatedNote ? msg.content : undefined}
+                          className={`max-w-[85%] px-4 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed break-words whitespace-pre-wrap shadow-sm ${
+                            isSelf
+                              ? 'bg-[#0b1329] text-white rounded-tr-none'
+                              : 'bg-white text-slate-900 border border-slate-200 rounded-tl-none'
+                          }`}
+                        >
+                          {displayText}
+                        </div>
+                        <div className="flex items-center gap-2 mt-1 px-1 text-[10px] text-slate-400">
+                          {msg.timestamp && (
+                            <span>
+                              {new Date(msg.timestamp).toLocaleTimeString(locale, {
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                            </span>
+                          )}
+                          {showTranslatedNote && (
+                            <span className="text-amber-600 font-semibold">• {at.chatTranslatedLabel}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <form
+                onSubmit={handleSendChatMessage}
+                className="p-3 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0"
+              >
+                <input
+                  type="text"
+                  maxLength={1500}
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder={at.chatPlaceholder}
+                  className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-slate-100 border border-slate-200 focus:border-slate-900 text-xs sm:text-sm font-medium text-slate-900 outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!chatInput.trim() || isSendingChat}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#ff5722] hover:bg-[#e64a19] text-white text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {isSendingChat ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                  <span className="hidden sm:inline">{at.chatSend}</span>
+                </button>
+              </form>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };

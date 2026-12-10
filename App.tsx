@@ -4071,26 +4071,27 @@ const App: React.FC = () => {
                 <Bell className="animate-bounce" size={24} />
               )}
             </div>
-            <div className="space-y-2 col-span-3">
+            <div className="flex-1 min-w-0 pr-6 space-y-2">
               <h4 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
                 {notificationPermission === 'denied'
-                  ? t.pushStatusDenied
-                  : (isIosNonStandaloneBrowser ? dpt.iosPromptTitle : t.pushTitle)}
+                  ? dpt.promptDeniedTitle
+                  : (isIosNonStandaloneBrowser ? dpt.iosPromptTitle : dpt.promptTitle)}
               </h4>
               <p className="text-xs sm:text-sm text-slate-500 font-medium leading-relaxed">
                 {notificationPermission === 'denied'
-                  ? t.pushUnblockGuide
+                  ? dpt.promptDeniedDesc
                   : (isIosNonStandaloneBrowser
                     ? dpt.iosPromptDesc
-                    : t.pushDesc)}
+                    : dpt.promptDesc)}
               </p>
-              <div className="pt-2 flex items-center gap-4">
+              <div className="pt-2 flex flex-wrap items-center gap-3 sm:gap-4">
                 {notificationPermission !== 'denied' ? (
                   <button 
                     onClick={handleRequestPushPermission} 
-                    className="px-5 py-3 bg-slate-900 text-white hover:bg-slate-800 rounded-xl font-bold text-xs sm:text-sm transition-all shadow-xl active:scale-95 cursor-pointer"
+                    disabled={isSyncingDevicePush}
+                    className="px-5 py-3 bg-slate-900 text-white hover:bg-slate-800 rounded-xl font-bold text-xs sm:text-sm transition-all shadow-xl active:scale-95 cursor-pointer disabled:opacity-60"
                   >
-                    {isIosNonStandaloneBrowser ? dpt.iosHowToInstallBtn : t.pushAllowBtn}
+                    {isSyncingDevicePush ? dpt.activatingBtn : (isIosNonStandaloneBrowser ? dpt.iosHowToInstallBtn : dpt.promptAllowBtn)}
                   </button>
                 ) : (
                   <button 
@@ -4106,7 +4107,7 @@ const App: React.FC = () => {
                   onClick={dismissPushPrompt} 
                   className="text-slate-400 hover:text-slate-600 text-[10px] sm:text-xs font-black uppercase tracking-widest transition-colors cursor-pointer"
                 >
-                  {t.pushLaterBtn}
+                  {dpt.promptLaterBtn}
                 </button>
               </div>
             </div>
