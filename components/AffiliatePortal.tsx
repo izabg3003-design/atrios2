@@ -124,7 +124,7 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
 
   const referralUrl = useMemo(() => {
     if (!affiliate?.code) return '';
-    return `${publicOrigin}/?ref=${encodeURIComponent(affiliate.code)}&view=signup`;
+    return `${publicOrigin}/?ref=${encodeURIComponent(affiliate.code)}`;
   }, [affiliate?.code, publicOrigin]);
 
   useEffect(() => {

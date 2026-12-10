@@ -281,8 +281,11 @@ const App: React.FC = () => {
       if (params.get('view') === 'affiliate' || params.get('portal') === 'affiliate' || window.location.pathname === '/afiliados') {
         return 'affiliate';
       }
-      if (params.get('view') === 'signup' || (rawRef && !session?.companyId)) {
+      if (params.get('view') === 'signup') {
         return 'signup';
+      }
+      if (rawRef && !session?.companyId) {
+        return 'landing';
       }
       if (params.get('view') === 'master') {
         return getAuthToken() && getAuthRole() === 'master' ? 'master' : 'login';
@@ -565,10 +568,15 @@ const App: React.FC = () => {
         return;
       }
 
-      // Cadastro direto via QR Code de Afiliado (?ref=...&view=signup)
-      if ((urlView === 'signup' || urlRefCode) && !currentUser) {
+      // Cadastro direto (?view=signup) ou chegada na página principal via código/QR de afiliado (?ref=...)
+      if (urlView === 'signup' && !currentUser) {
         setShowFullscreenIntro(false);
         setView('signup');
+        return;
+      }
+      if (urlRefCode && !urlView && !currentUser) {
+        setShowFullscreenIntro(false);
+        setView('landing');
         return;
       }
 

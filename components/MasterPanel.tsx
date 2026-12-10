@@ -509,7 +509,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       setSelectedAffiliateQr('');
       return;
     }
-    const url = `${affiliatePublicOrigin}/?ref=${encodeURIComponent(selectedAffiliateDetail.code)}&view=signup`;
+    const url = `${affiliatePublicOrigin}/?ref=${encodeURIComponent(selectedAffiliateDetail.code)}`;
     let cancelled = false;
     generateQrCodeForUrl(url)
       .then(qr => {
@@ -6127,7 +6127,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               {/* Full Drill-Down Modal showing 100% of that affiliate's dedicated page data */}
               {selectedAffiliateDetail && (() => {
                 const detail = selectedAffiliateDetail;
-                const refUrl = `${affiliatePublicOrigin}/?ref=${encodeURIComponent(detail.code)}&view=signup`;
+                const refUrl = `${affiliatePublicOrigin}/?ref=${encodeURIComponent(detail.code)}`;
                 const getRefStatusStyle = (st: AffiliateSubscriptionStatus) => {
                   switch (st) {
                     case 'active': return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
