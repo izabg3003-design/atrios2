@@ -1132,6 +1132,8 @@ async function startServer() {
     code: string;
     locale: string;
     active: boolean;
+    commissionRate?: number;
+    payoutDetails?: string;
     createdAt: string;
     updatedAt?: string;
   }
@@ -1147,6 +1149,10 @@ async function startServer() {
     subscriptionStatus: "free" | "active" | "cancelled" | "expired" | "blocked";
     lastPurchasePlan?: string;
     lastPurchaseAmount?: number;
+    commissionAmount?: number;
+    commissionStatus?: "none" | "pending" | "paid";
+    commissionPaidAt?: string;
+    commissionNote?: string;
     subscriptionExpiresAt?: string;
     isBlocked?: boolean;
     createdAt: string;
@@ -1217,6 +1223,12 @@ async function startServer() {
     };
   };
 
+  const normalizeCommissionRate = (val: any, fallback = 20): number => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(100, Math.round(n * 100) / 100));
+  };
+
   const mapAffiliateRowToRecord = (row: any): AffiliateRecord | null => {
     if (!row?.id || !row?.email || !row?.code) return null;
     return {
@@ -1231,12 +1243,16 @@ async function startServer() {
       code: String(row.code).toUpperCase().trim(),
       locale: String(row.locale || "pt-PT"),
       active: row.active !== false,
+      commissionRate: row.commission_rate !== undefined && row.commission_rate !== null
+        ? normalizeCommissionRate(row.commission_rate, 20)
+        : 20,
+      payoutDetails: row.payout_details ? String(row.payout_details) : "",
       createdAt: String(row.created_at || new Date().toISOString()),
       updatedAt: String(row.updated_at || row.created_at || new Date().toISOString())
     };
   };
 
-  const mapAffiliateRecordToRow = (a: AffiliateRecord) => ({
+  const mapAffiliateRecordToRow = (a: AffiliateRecord, includeExtended = true) => ({
     id: a.id,
     type: a.type === "store" ? "store" : "individual",
     name: a.name,
@@ -1248,12 +1264,19 @@ async function startServer() {
     code: String(a.code).toUpperCase().trim(),
     locale: a.locale || "pt-PT",
     active: a.active !== false,
+    ...(includeExtended ? {
+      commission_rate: normalizeCommissionRate(a.commissionRate, 20),
+      payout_details: a.payoutDetails || null
+    } : {}),
     created_at: a.createdAt || new Date().toISOString(),
     updated_at: a.updatedAt || a.createdAt || new Date().toISOString()
   });
 
   const mapReferralRowToRecord = (row: any): AffiliateReferralRecord | null => {
     if (!row?.id || !row?.affiliate_id || !row?.company_id) return null;
+    const rawCommStatus = String(row.commission_status || "").toLowerCase();
+    const commStatus: "none" | "pending" | "paid" =
+      rawCommStatus === "paid" ? "paid" : rawCommStatus === "pending" ? "pending" : "none";
     return {
       id: String(row.id),
       affiliateId: String(row.affiliate_id),
@@ -1267,6 +1290,12 @@ async function startServer() {
       ...(row.last_purchase_amount !== null && row.last_purchase_amount !== undefined
         ? { lastPurchaseAmount: Number(row.last_purchase_amount) || 0 }
         : {}),
+      ...(row.commission_amount !== null && row.commission_amount !== undefined
+        ? { commissionAmount: Number(row.commission_amount) || 0 }
+        : {}),
+      ...(row.commission_status ? { commissionStatus: commStatus } : {}),
+      ...(row.commission_paid_at ? { commissionPaidAt: String(row.commission_paid_at) } : {}),
+      ...(row.commission_note ? { commissionNote: String(row.commission_note) } : {}),
       ...(row.subscription_expires_at ? { subscriptionExpiresAt: String(row.subscription_expires_at) } : {}),
       isBlocked: Boolean(row.is_blocked),
       createdAt: String(row.created_at || new Date().toISOString()),
@@ -1274,7 +1303,7 @@ async function startServer() {
     };
   };
 
-  const mapReferralRecordToRow = (r: AffiliateReferralRecord) => ({
+  const mapReferralRecordToRow = (r: AffiliateReferralRecord, includeExtended = true) => ({
     id: r.id,
     affiliate_id: r.affiliateId,
     affiliate_code: r.affiliateCode,
@@ -1285,6 +1314,12 @@ async function startServer() {
     subscription_status: r.subscriptionStatus || "free",
     last_purchase_plan: r.lastPurchasePlan || null,
     last_purchase_amount: typeof r.lastPurchaseAmount === "number" ? r.lastPurchaseAmount : 0,
+    ...(includeExtended ? {
+      commission_amount: typeof r.commissionAmount === "number" ? r.commissionAmount : 0,
+      commission_status: r.commissionStatus || "none",
+      commission_paid_at: r.commissionPaidAt || null,
+      commission_note: r.commissionNote || null
+    } : {}),
     subscription_expires_at: r.subscriptionExpiresAt || null,
     is_blocked: Boolean(r.isBlocked),
     created_at: r.createdAt || new Date().toISOString(),
@@ -1391,9 +1426,16 @@ async function startServer() {
 
       if (trimmed.affiliates.length > 0) {
         try {
-          const affRows = trimmed.affiliates.map(mapAffiliateRecordToRow);
+          const affRows = trimmed.affiliates.map((a) => mapAffiliateRecordToRow(a, true));
           const { error: affErr } = await supabase.from("affiliates").upsert(affRows, { onConflict: "id" });
-          if (affErr) console.warn("[Affiliates] Supabase affiliates table sync warning:", affErr.message);
+          if (affErr) {
+            if (/column|schema cache/i.test(affErr.message)) {
+              const basicRows = trimmed.affiliates.map((a) => mapAffiliateRecordToRow(a, false));
+              await supabase.from("affiliates").upsert(basicRows, { onConflict: "id" });
+            } else {
+              console.warn("[Affiliates] Supabase affiliates table sync warning:", affErr.message);
+            }
+          }
         } catch (e) {
           console.warn("[Affiliates] Supabase affiliates table upsert error:", e);
         }
@@ -1401,9 +1443,16 @@ async function startServer() {
 
       if (trimmed.referrals.length > 0) {
         try {
-          const refRows = trimmed.referrals.map(mapReferralRecordToRow);
+          const refRows = trimmed.referrals.map((r) => mapReferralRecordToRow(r, true));
           const { error: refErr } = await supabase.from("affiliate_referrals").upsert(refRows, { onConflict: "id" });
-          if (refErr) console.warn("[Affiliates] Supabase affiliate_referrals table sync warning:", refErr.message);
+          if (refErr) {
+            if (/column|schema cache/i.test(refErr.message)) {
+              const basicRows = trimmed.referrals.map((r) => mapReferralRecordToRow(r, false));
+              await supabase.from("affiliate_referrals").upsert(basicRows, { onConflict: "id" });
+            } else {
+              console.warn("[Affiliates] Supabase affiliate_referrals table sync warning:", refErr.message);
+            }
+          }
         } catch (e) {
           console.warn("[Affiliates] Supabase affiliate_referrals table upsert error:", e);
         }
@@ -1422,6 +1471,8 @@ async function startServer() {
     code: aff.code,
     locale: aff.locale || "pt-PT",
     active: aff.active !== false,
+    commissionRate: normalizeCommissionRate(aff.commissionRate, 20),
+    payoutDetails: aff.payoutDetails || "",
     createdAt: aff.createdAt,
     updatedAt: aff.updatedAt || aff.createdAt
   });
@@ -1483,6 +1534,9 @@ async function startServer() {
       } catch {}
     }
 
+    const affRecord = store.affiliates.find((a) => String(a.id) === String(affiliateId));
+    const affRate = normalizeCommissionRate(affRecord?.commissionRate, 20);
+
     const nowMs = Date.now();
     return rawRefs
       .map((r) => {
@@ -1518,6 +1572,19 @@ async function startServer() {
                 ? 9.9
                 : 0;
 
+        const isPaidCommission = r.commissionStatus === "paid";
+        const calculatedCommission = displayPurchaseAmount > 0
+          ? Math.round(displayPurchaseAmount * (affRate / 100) * 100) / 100
+          : 0;
+        const commissionAmount = isPaidCommission
+          ? (typeof r.commissionAmount === "number" && r.commissionAmount >= 0 ? r.commissionAmount : calculatedCommission)
+          : calculatedCommission;
+        const commissionStatus: "none" | "pending" | "paid" = isPaidCommission
+          ? "paid"
+          : displayPurchaseAmount > 0
+            ? "pending"
+            : "none";
+
         return {
           ...r,
           companyName: comp?.name || r.companyName || "Utilizador",
@@ -1526,19 +1593,27 @@ async function startServer() {
           subscriptionStatus: liveStatus,
           subscriptionExpiresAt: liveExp || undefined,
           lastPurchaseAmount: displayPurchaseAmount,
+          commissionAmount,
+          commissionStatus,
+          commissionPaidAt: r.commissionPaidAt,
+          commissionNote: r.commissionNote,
           isBlocked
         };
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   };
 
-  const computeAffiliateStatsFromReferrals = (referrals: any[]) => {
+  const computeAffiliateStatsFromReferrals = (referrals: any[], commissionRate = 20) => {
+    const rate = normalizeCommissionRate(commissionRate, 20);
     let freeSignups = 0;
     let monthlySales = 0;
     let annualSales = 0;
     let activeSubscriptions = 0;
     let cancelledOrExpired = 0;
     let totalRevenue = 0;
+    let totalCommissionEarned = 0;
+    let pendingCommission = 0;
+    let paidCommission = 0;
 
     referrals.forEach((r) => {
       const p = normalizePlanForAffiliate(r.lastPurchasePlan || r.plan);
@@ -1556,11 +1631,23 @@ async function startServer() {
       } else {
         freeSignups++;
       }
-      if (typeof r.lastPurchaseAmount === "number" && r.lastPurchaseAmount > 0) {
-        totalRevenue += r.lastPurchaseAmount;
+      const saleAmt = typeof r.lastPurchaseAmount === "number" && r.lastPurchaseAmount > 0 ? r.lastPurchaseAmount : 0;
+      if (saleAmt > 0) {
+        totalRevenue += saleAmt;
+      }
+      const commAmt = typeof r.commissionAmount === "number" && r.commissionAmount >= 0
+        ? r.commissionAmount
+        : Math.round(saleAmt * (rate / 100) * 100) / 100;
+      if (r.commissionStatus === "paid") {
+        paidCommission += commAmt;
+        totalCommissionEarned += commAmt;
+      } else if (saleAmt > 0 || r.commissionStatus === "pending") {
+        pendingCommission += commAmt;
+        totalCommissionEarned += commAmt;
       }
     });
 
+    const round2 = (n: number) => Math.round(n * 100) / 100;
     return {
       totalSignups: referrals.length,
       freeSignups,
@@ -1568,7 +1655,10 @@ async function startServer() {
       annualSales,
       activeSubscriptions,
       cancelledOrExpired,
-      totalRevenue: Math.round(totalRevenue * 100) / 100
+      totalRevenue: round2(totalRevenue),
+      totalCommissionEarned: round2(totalCommissionEarned),
+      pendingCommission: round2(pendingCommission),
+      paidCommission: round2(paidCommission)
     };
   };
 
@@ -5119,6 +5209,9 @@ async function startServer() {
       const nowIso = new Date().toISOString();
       const affId = `AFF-${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
 
+      const commissionRate = normalizeCommissionRate(req.body?.commissionRate, 20);
+      const payoutDetails = String(req.body?.payoutDetails || "").trim();
+
       const newAffiliate: AffiliateRecord = {
         id: affId,
         type,
@@ -5131,6 +5224,8 @@ async function startServer() {
         code,
         locale,
         active: true,
+        commissionRate,
+        payoutDetails,
         createdAt: nowIso,
         updatedAt: nowIso
       };
@@ -5138,7 +5233,7 @@ async function startServer() {
       store.affiliates.push(newAffiliate);
       await saveAffiliatesStore(store);
 
-      const initialStats = computeAffiliateStatsFromReferrals([]);
+      const initialStats = computeAffiliateStatsFromReferrals([], commissionRate);
       return res.json({
         success: true,
         affiliate: {
@@ -5187,7 +5282,7 @@ async function startServer() {
       }
 
       const referrals = await resolveReferralLiveList(store, aff.id);
-      const stats = computeAffiliateStatsFromReferrals(referrals);
+      const stats = computeAffiliateStatsFromReferrals(referrals, aff.commissionRate);
       const token = createAuthToken({ role: "affiliate", email: aff.email, affiliateId: aff.id, companyId: `affiliate_${aff.id}` });
 
       return res.json({
@@ -5248,7 +5343,7 @@ async function startServer() {
       }
 
       const referrals = await resolveReferralLiveList(store, aff.id);
-      const stats = computeAffiliateStatsFromReferrals(referrals);
+      const stats = computeAffiliateStatsFromReferrals(referrals, aff.commissionRate);
       return res.json({
         success: true,
         affiliate: sanitizeAffiliatePublic(aff),
@@ -5432,7 +5527,7 @@ async function startServer() {
       const enriched = await Promise.all(
         store.affiliates.map(async (aff) => {
           const referrals = await resolveReferralLiveList(store, aff.id);
-          const stats = computeAffiliateStatsFromReferrals(referrals);
+          const stats = computeAffiliateStatsFromReferrals(referrals, aff.commissionRate);
           return {
             ...sanitizeAffiliatePublic(aff),
             referrals,
@@ -5469,12 +5564,148 @@ async function startServer() {
         ...(typeof req.body?.name === "string" && req.body.name.trim() ? { name: req.body.name.trim() } : {}),
         ...(typeof req.body?.storeName === "string" ? { storeName: req.body.storeName.trim() } : {}),
         ...(typeof req.body?.phone === "string" ? { phone: req.body.phone.trim() } : {}),
+        ...(req.body?.commissionRate !== undefined
+          ? { commissionRate: normalizeCommissionRate(req.body.commissionRate, current.commissionRate ?? 20) }
+          : {}),
+        ...(typeof req.body?.payoutDetails === "string" ? { payoutDetails: req.body.payoutDetails.trim() } : {}),
         updatedAt: new Date().toISOString()
       };
       await saveAffiliatesStore(store);
 
-      return res.json({ success: true, affiliate: sanitizeAffiliatePublic(store.affiliates[idx]) });
+      const referrals = await resolveReferralLiveList(store, affId);
+      const stats = computeAffiliateStatsFromReferrals(referrals, store.affiliates[idx].commissionRate);
+      return res.json({
+        success: true,
+        affiliate: {
+          ...sanitizeAffiliatePublic(store.affiliates[idx]),
+          referrals,
+          stats
+        }
+      });
     } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post("/api/master/affiliates/:id/pay-commission", requireMasterAuth, async (req, res) => {
+    try {
+      const affId = String(req.params.id || "").trim();
+      const referralId = String(req.body?.referralId || "").trim();
+      const payAll = Boolean(req.body?.payAll);
+      const markPaid = req.body?.paid !== false;
+      const note = typeof req.body?.commissionNote === "string" ? req.body.commissionNote.trim() : "";
+
+      const store = await loadAffiliatesStore(true);
+      const aff = store.affiliates.find((a) => String(a.id) === affId);
+      if (!aff) return res.status(404).json({ success: false, error: "Afiliado não encontrado." });
+
+      const rate = normalizeCommissionRate(aff.commissionRate, 20);
+      const nowIso = new Date().toISOString();
+      const liveRefs = await resolveReferralLiveList(store, affId);
+      let newlyPaidTotal = 0;
+      let changedCount = 0;
+
+      if (payAll) {
+        liveRefs.forEach((lr) => {
+          if (lr.commissionStatus === "paid") return;
+          const saleAmt = Number(lr.lastPurchaseAmount || 0);
+          if (saleAmt <= 0) return;
+          const rIdx = store.referrals.findIndex((r) => String(r.id) === String(lr.id));
+          if (rIdx === -1) return;
+          const amt = Math.round(saleAmt * (rate / 100) * 100) / 100;
+          store.referrals[rIdx] = {
+            ...store.referrals[rIdx],
+            lastPurchaseAmount: saleAmt,
+            commissionAmount: amt,
+            commissionStatus: "paid",
+            commissionPaidAt: nowIso,
+            ...(note ? { commissionNote: note } : {}),
+            updatedAt: nowIso
+          };
+          newlyPaidTotal += amt;
+          changedCount++;
+        });
+      } else if (referralId) {
+        const lr = liveRefs.find((r) => String(r.id) === referralId);
+        const rIdx = store.referrals.findIndex((r) => String(r.id) === referralId && String(r.affiliateId) === affId);
+        if (rIdx === -1 || !lr) {
+          return res.status(404).json({ success: false, error: "Venda/registo de afiliado não encontrado." });
+        }
+        const saleAmt = Number(lr.lastPurchaseAmount || 0);
+        const computedAmt = Math.round(saleAmt * (rate / 100) * 100) / 100;
+        const customAmt = req.body?.commissionAmount !== undefined && Number.isFinite(Number(req.body.commissionAmount))
+          ? Math.max(0, Math.round(Number(req.body.commissionAmount) * 100) / 100)
+          : computedAmt;
+
+        if (markPaid) {
+          store.referrals[rIdx] = {
+            ...store.referrals[rIdx],
+            lastPurchaseAmount: saleAmt,
+            commissionAmount: customAmt,
+            commissionStatus: "paid",
+            commissionPaidAt: nowIso,
+            commissionNote: note || store.referrals[rIdx].commissionNote || "",
+            updatedAt: nowIso
+          };
+          newlyPaidTotal += customAmt;
+          changedCount++;
+        } else {
+          store.referrals[rIdx] = {
+            ...store.referrals[rIdx],
+            commissionStatus: saleAmt > 0 ? "pending" : "none",
+            commissionAmount: saleAmt > 0 ? computedAmt : 0,
+            commissionPaidAt: undefined,
+            commissionNote: "",
+            updatedAt: nowIso
+          };
+          changedCount++;
+        }
+      } else {
+        return res.status(400).json({ success: false, error: "Informe referralId ou payAll." });
+      }
+
+      if (changedCount > 0) {
+        await saveAffiliatesStore(store);
+      }
+
+      if (newlyPaidTotal > 0 && dispatchPushBroadcastRef) {
+        const affTargetId = `affiliate_${aff.id}`;
+        const formatted = newlyPaidTotal.toFixed(2);
+        try {
+          await dispatchPushBroadcastRef(
+            "💸 Comissão Paga!",
+            `A sua comissão de ${formatted} € referente às vendas pelo seu código foi paga pelo suporte Átrios.`,
+            affTargetId,
+            {
+              companyId: affTargetId,
+              affiliateId: aff.id,
+              email: aff.email,
+              phone: aff.phone || "",
+              type: "affiliate_commission_paid",
+              sourceLang: "pt",
+              url: "/?view=affiliate",
+              tag: `aff-payout-${Date.now()}`
+            }
+          );
+        } catch {}
+      }
+
+      const refreshedRefs = await resolveReferralLiveList(store, affId);
+      const stats = computeAffiliateStatsFromReferrals(refreshedRefs, aff.commissionRate);
+      return res.json({
+        success: true,
+        changedCount,
+        newlyPaidTotal: Math.round(newlyPaidTotal * 100) / 100,
+        affiliate: {
+          ...sanitizeAffiliatePublic(aff),
+          referrals: refreshedRefs,
+          stats
+        },
+        referrals: refreshedRefs,
+        stats
+      });
+    } catch (err: any) {
+      console.error("[Master Pay Commission Error]", err);
       return res.status(500).json({ success: false, error: err.message });
     }
   });

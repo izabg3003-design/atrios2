@@ -396,6 +396,8 @@ export type AffiliateType = 'individual' | 'store';
 
 export type AffiliateSubscriptionStatus = 'free' | 'active' | 'cancelled' | 'expired' | 'blocked';
 
+export type AffiliateCommissionStatus = 'none' | 'pending' | 'paid';
+
 export interface Affiliate {
   id: string;
   type: AffiliateType;
@@ -407,6 +409,8 @@ export interface Affiliate {
   code: string;
   locale: string;
   active: boolean;
+  commissionRate?: number;
+  payoutDetails?: string;
   createdAt: string;
   updatedAt?: string;
 }
@@ -422,6 +426,10 @@ export interface AffiliateReferral {
   subscriptionStatus: AffiliateSubscriptionStatus;
   lastPurchasePlan?: string;
   lastPurchaseAmount?: number;
+  commissionAmount?: number;
+  commissionStatus?: AffiliateCommissionStatus;
+  commissionPaidAt?: string;
+  commissionNote?: string;
   subscriptionExpiresAt?: string;
   isBlocked?: boolean;
   createdAt: string;
@@ -436,6 +444,9 @@ export interface AffiliateStats {
   activeSubscriptions: number;
   cancelledOrExpired: number;
   totalRevenue: number;
+  totalCommissionEarned?: number;
+  pendingCommission?: number;
+  paidCommission?: number;
 }
 
 export interface AffiliateWithDashboard extends Affiliate {

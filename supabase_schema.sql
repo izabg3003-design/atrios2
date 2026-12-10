@@ -180,9 +180,14 @@ CREATE TABLE IF NOT EXISTS public.affiliates (
   code TEXT UNIQUE NOT NULL,
   locale TEXT DEFAULT 'pt-PT',
   active BOOLEAN DEFAULT true,
+  commission_rate NUMERIC DEFAULT 20,
+  payout_details TEXT,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+ALTER TABLE IF EXISTS public.affiliates ADD COLUMN IF NOT EXISTS commission_rate NUMERIC DEFAULT 20;
+ALTER TABLE IF EXISTS public.affiliates ADD COLUMN IF NOT EXISTS payout_details TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_affiliates_code ON public.affiliates(code);
 CREATE INDEX IF NOT EXISTS idx_affiliates_email ON public.affiliates(email);
@@ -200,6 +205,10 @@ CREATE TABLE IF NOT EXISTS public.affiliate_referrals (
   subscription_status TEXT DEFAULT 'free',
   last_purchase_plan TEXT,
   last_purchase_amount NUMERIC DEFAULT 0,
+  commission_amount NUMERIC DEFAULT 0,
+  commission_status TEXT DEFAULT 'none',
+  commission_paid_at TEXT,
+  commission_note TEXT,
   subscription_expires_at TEXT,
   is_blocked BOOLEAN DEFAULT false,
   created_at TIMESTAMPTZ DEFAULT now(),
@@ -207,6 +216,10 @@ CREATE TABLE IF NOT EXISTS public.affiliate_referrals (
 );
 
 ALTER TABLE IF EXISTS public.affiliate_referrals ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT false;
+ALTER TABLE IF EXISTS public.affiliate_referrals ADD COLUMN IF NOT EXISTS commission_amount NUMERIC DEFAULT 0;
+ALTER TABLE IF EXISTS public.affiliate_referrals ADD COLUMN IF NOT EXISTS commission_status TEXT DEFAULT 'none';
+ALTER TABLE IF EXISTS public.affiliate_referrals ADD COLUMN IF NOT EXISTS commission_paid_at TEXT;
+ALTER TABLE IF EXISTS public.affiliate_referrals ADD COLUMN IF NOT EXISTS commission_note TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_aff_ref_affiliate_id ON public.affiliate_referrals(affiliate_id);
 CREATE INDEX IF NOT EXISTS idx_aff_ref_company_id ON public.affiliate_referrals(company_id);
@@ -221,15 +234,17 @@ SELECT
   a.email,
   a.code,
   a.active,
+  COALESCE(a.commission_rate, 20) AS commission_rate,
   COUNT(r.id) AS total_signups,
   COUNT(r.id) FILTER (WHERE r.subscription_status = 'free') AS free_signups,
   COUNT(r.id) FILTER (WHERE COALESCE(r.last_purchase_plan, r.plan) = 'premium_monthly') AS monthly_sales,
   COUNT(r.id) FILTER (WHERE COALESCE(r.last_purchase_plan, r.plan) = 'premium_annual') AS annual_sales,
   COUNT(r.id) FILTER (WHERE r.subscription_status = 'active') AS active_subscriptions,
-  COALESCE(SUM(r.last_purchase_amount), 0) AS total_revenue
+  COALESCE(SUM(r.last_purchase_amount), 0) AS total_revenue,
+  COALESCE(SUM(r.commission_amount) FILTER (WHERE r.commission_status = 'paid'), 0) AS commission_paid
 FROM public.affiliates a
 LEFT JOIN public.affiliate_referrals r ON r.affiliate_id = a.id
-GROUP BY a.id, a.type, a.store_name, a.name, a.email, a.code, a.active;
+GROUP BY a.id, a.type, a.store_name, a.name, a.email, a.code, a.active, a.commission_rate;
 
 -- =========================================================================
 -- ATIVAÇÃO DE ROW LEVEL SECURITY (RLS) - PROTEÇÃO CONTRA VULNERABILIDADES

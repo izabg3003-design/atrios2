@@ -137,6 +137,22 @@ export interface AffiliateTranslationSet {
   masterCreateSubtitle: string;
   masterCreateSuccess: string;
   initialLocaleLabel: string;
+  commissionRateLabel: string;
+  payoutDetailsLabel: string;
+  payoutDetailsPlaceholder: string;
+  statCommissionPending: string;
+  statCommissionPaid: string;
+  colCommission: string;
+  commissionPaidBadge: string;
+  commissionPendingBadge: string;
+  commissionNoneBadge: string;
+  payCommissionBtn: string;
+  markUnpaidBtn: string;
+  payAllPendingBtn: string;
+  paymentNotePlaceholder: string;
+  saveCommissionSettingsBtn: string;
+  commissionSavedFeedback: string;
+  paidOnLabel: string;
 }
 
 const ptPT: AffiliateTranslationSet = {
@@ -264,7 +280,23 @@ const ptPT: AffiliateTranslationSet = {
   masterCreateTitle: 'Cadastrar Novo Afiliado',
   masterCreateSubtitle: 'Crie uma conta Pessoa Física ou Loja e gere na hora o código único e QR Code do afiliado.',
   masterCreateSuccess: 'Afiliado cadastrado com sucesso!',
-  initialLocaleLabel: 'Idioma do Afiliado'
+  initialLocaleLabel: 'Idioma do Afiliado',
+  commissionRateLabel: 'Comissão (%)',
+  payoutDetailsLabel: 'Dados de Pagamento (IBAN / MBWay / PIX)',
+  payoutDetailsPlaceholder: 'Ex: PT50..., MBWay +351..., PIX...',
+  statCommissionPending: 'Comissão Pendente',
+  statCommissionPaid: 'Comissão Paga',
+  colCommission: 'Comissão & Pagamento',
+  commissionPaidBadge: 'Comissão Paga',
+  commissionPendingBadge: 'Pendente',
+  commissionNoneBadge: 'Sem comissão',
+  payCommissionBtn: 'Pagar Comissão',
+  markUnpaidBtn: 'Anular Pagamento',
+  payAllPendingBtn: 'Pagar Todas Pendentes',
+  paymentNotePlaceholder: 'Ref. transferência / IBAN / MBWay (opcional)',
+  saveCommissionSettingsBtn: 'Guardar Taxa & Dados',
+  commissionSavedFeedback: 'Dados de comissão guardados!',
+  paidOnLabel: 'Pago em'
 };
 
 const ptBR: AffiliateTranslationSet = {
@@ -280,7 +312,9 @@ const ptBR: AffiliateTranslationSet = {
   emptyReferralsDesc: 'Compartilhe o seu QR Code na loja ou envie o link direto aos seus clientes para começar a acompanhar as vendas aqui.',
   signupReferralChecking: 'Validando código...',
   masterConfirmDelete: 'Tem certeza que deseja excluir este afiliado e todo o histórico?',
-  masterOnlyRegisterNotice: 'O cadastro de novos afiliados (Pessoa Física ou Lojas) é realizado exclusivamente pela administração Master.'
+  masterOnlyRegisterNotice: 'O cadastro de novos afiliados (Pessoa Física ou Lojas) é realizado exclusivamente pela administração Master.',
+  saveCommissionSettingsBtn: 'Salvar Taxa & Dados',
+  commissionSavedFeedback: 'Dados de comissão salvos!'
 };
 
 const enUS: AffiliateTranslationSet = {
@@ -408,7 +442,23 @@ const enUS: AffiliateTranslationSet = {
   masterCreateTitle: 'Register New Affiliate',
   masterCreateSubtitle: 'Create an Individual or Store affiliate account and immediately generate their unique code and QR Code.',
   masterCreateSuccess: 'Affiliate created successfully!',
-  initialLocaleLabel: 'Affiliate Language'
+  initialLocaleLabel: 'Affiliate Language',
+  commissionRateLabel: 'Commission (%)',
+  payoutDetailsLabel: 'Payout Details (IBAN / Bank / PayPal)',
+  payoutDetailsPlaceholder: 'e.g. IBAN, PayPal email, bank info...',
+  statCommissionPending: 'Pending Commission',
+  statCommissionPaid: 'Paid Commission',
+  colCommission: 'Commission & Payout',
+  commissionPaidBadge: 'Paid',
+  commissionPendingBadge: 'Pending',
+  commissionNoneBadge: 'No commission',
+  payCommissionBtn: 'Pay Commission',
+  markUnpaidBtn: 'Undo Payout',
+  payAllPendingBtn: 'Pay All Pending',
+  paymentNotePlaceholder: 'Transfer ref / payout note (optional)',
+  saveCommissionSettingsBtn: 'Save Rate & Details',
+  commissionSavedFeedback: 'Commission settings saved!',
+  paidOnLabel: 'Paid on'
 };
 
 const esES: AffiliateTranslationSet = {
@@ -536,7 +586,23 @@ const esES: AffiliateTranslationSet = {
   masterCreateTitle: 'Registrar Nuevo Afiliado',
   masterCreateSubtitle: 'Crea una cuenta Persona Física o Tienda y genera al instante su código único y QR Code.',
   masterCreateSuccess: '¡Afiliado registrado con éxito!',
-  initialLocaleLabel: 'Idioma del Afiliado'
+  initialLocaleLabel: 'Idioma del Afiliado',
+  commissionRateLabel: 'Comisión (%)',
+  payoutDetailsLabel: 'Datos de Pago (IBAN / Bizum / PayPal)',
+  payoutDetailsPlaceholder: 'Ej: ES00..., Bizum, PayPal...',
+  statCommissionPending: 'Comisión Pendiente',
+  statCommissionPaid: 'Comisión Pagada',
+  colCommission: 'Comisión y Pago',
+  commissionPaidBadge: 'Pagada',
+  commissionPendingBadge: 'Pendiente',
+  commissionNoneBadge: 'Sin comisión',
+  payCommissionBtn: 'Pagar Comisión',
+  markUnpaidBtn: 'Anular Pago',
+  payAllPendingBtn: 'Pagar Todas Pendientes',
+  paymentNotePlaceholder: 'Ref. transferencia / nota (opcional)',
+  saveCommissionSettingsBtn: 'Guardar Tasa y Datos',
+  commissionSavedFeedback: '¡Datos de comisión guardados!',
+  paidOnLabel: 'Pagado el'
 };
 
 const frFR: AffiliateTranslationSet = {
@@ -664,7 +730,23 @@ const frFR: AffiliateTranslationSet = {
   masterCreateTitle: 'Créer un Nouvel Affilié',
   masterCreateSubtitle: 'Créez un compte Particulier ou Magasin et générez immédiatement son code unique et son QR Code.',
   masterCreateSuccess: 'Affilié créé avec succès !',
-  initialLocaleLabel: 'Langue de l’Affilié'
+  initialLocaleLabel: 'Langue de l’Affilié',
+  commissionRateLabel: 'Commission (%)',
+  payoutDetailsLabel: 'Coordonnées de Paiement (IBAN / PayPal)',
+  payoutDetailsPlaceholder: 'Ex : FR76..., PayPal...',
+  statCommissionPending: 'Commission en Attente',
+  statCommissionPaid: 'Commission Versée',
+  colCommission: 'Commission & Paiement',
+  commissionPaidBadge: 'Payée',
+  commissionPendingBadge: 'En attente',
+  commissionNoneBadge: 'Aucune',
+  payCommissionBtn: 'Payer Commission',
+  markUnpaidBtn: 'Annuler Paiement',
+  payAllPendingBtn: 'Tout Payer en Attente',
+  paymentNotePlaceholder: 'Réf. virement / note (optionnel)',
+  saveCommissionSettingsBtn: 'Enregistrer Taux & RIB',
+  commissionSavedFeedback: 'Paramètres de commission enregistrés !',
+  paidOnLabel: 'Payée le'
 };
 
 const itIT: AffiliateTranslationSet = {
@@ -792,7 +874,23 @@ const itIT: AffiliateTranslationSet = {
   masterCreateTitle: 'Registra Nuovo Affiliato',
   masterCreateSubtitle: 'Crea un account Persona Fisica o Negozio e genera subito il codice univoco e il QR Code.',
   masterCreateSuccess: 'Affiliato registrato con successo!',
-  initialLocaleLabel: 'Lingua dell’Affiliato'
+  initialLocaleLabel: 'Lingua dell’Affiliato',
+  commissionRateLabel: 'Commissione (%)',
+  payoutDetailsLabel: 'Dati di Pagamento (IBAN / PayPal)',
+  payoutDetailsPlaceholder: 'Es: IT00..., PayPal...',
+  statCommissionPending: 'Commissione in Sospeso',
+  statCommissionPaid: 'Commissione Pagata',
+  colCommission: 'Commissione e Pagamento',
+  commissionPaidBadge: 'Pagata',
+  commissionPendingBadge: 'In sospeso',
+  commissionNoneBadge: 'Nessuna',
+  payCommissionBtn: 'Paga Commissione',
+  markUnpaidBtn: 'Annulla Pagamento',
+  payAllPendingBtn: 'Paga Tutte in Sospeso',
+  paymentNotePlaceholder: 'Rif. bonifico / nota (opzionale)',
+  saveCommissionSettingsBtn: 'Salva Percentuale e Dati',
+  commissionSavedFeedback: 'Impostazioni commissione salvate!',
+  paidOnLabel: 'Pagata il'
 };
 
 const ruRU: AffiliateTranslationSet = {
@@ -920,7 +1018,23 @@ const ruRU: AffiliateTranslationSet = {
   masterCreateTitle: 'Регистрация нового партнёра',
   masterCreateSubtitle: 'Создайте аккаунт физлица или магазина и сразу получите уникальный код и QR-код.',
   masterCreateSuccess: 'Партнёр успешно зарегистрирован!',
-  initialLocaleLabel: 'Язык партнёра'
+  initialLocaleLabel: 'Язык партнёра',
+  commissionRateLabel: 'Комиссия (%)',
+  payoutDetailsLabel: 'Реквизиты выплаты (IBAN / карта / PayPal)',
+  payoutDetailsPlaceholder: 'Напр.: IBAN, счёт...',
+  statCommissionPending: 'Ожидает выплаты',
+  statCommissionPaid: 'Выплачено',
+  colCommission: 'Комиссия и выплата',
+  commissionPaidBadge: 'Выплачено',
+  commissionPendingBadge: 'Ожидает',
+  commissionNoneBadge: 'Нет комиссии',
+  payCommissionBtn: 'Выплатить комиссию',
+  markUnpaidBtn: 'Отменить выплату',
+  payAllPendingBtn: 'Выплатить все ожидающие',
+  paymentNotePlaceholder: 'Номер перевода / заметка (необяз.)',
+  saveCommissionSettingsBtn: 'Сохранить ставку и реквизиты',
+  commissionSavedFeedback: 'Настройки комиссии сохранены!',
+  paidOnLabel: 'Выплачено'
 };
 
 const hiIN: AffiliateTranslationSet = {
@@ -1048,7 +1162,23 @@ const hiIN: AffiliateTranslationSet = {
   masterCreateTitle: 'नया एफिलिएट जोड़ें',
   masterCreateSubtitle: 'व्यक्तिगत या स्टोर एफिलिएट खाता बनाएं और तुरंत अनूठा कोड व QR कोड प्राप्त करें।',
   masterCreateSuccess: 'एफिलिएट सफलतापूर्वक पंजीकृत हो गया!',
-  initialLocaleLabel: 'एफिलिएट की भाषा'
+  initialLocaleLabel: 'एफिलिएट की भाषा',
+  commissionRateLabel: 'कमीशन (%)',
+  payoutDetailsLabel: 'भुगतान विवरण (IBAN / UPI / बैंक)',
+  payoutDetailsPlaceholder: 'उदा: UPI, IBAN, बैंक खाता...',
+  statCommissionPending: 'लंबित कमीशन',
+  statCommissionPaid: 'भुगतान किया गया कमीशन',
+  colCommission: 'कमीशन और भुगतान',
+  commissionPaidBadge: 'भुगतान हो गया',
+  commissionPendingBadge: 'लंबित',
+  commissionNoneBadge: 'कोई कमीशन नहीं',
+  payCommissionBtn: 'कमीशन भुगतान करें',
+  markUnpaidBtn: 'भुगतान रद्द करें',
+  payAllPendingBtn: 'सभी लंबित भुगतान करें',
+  paymentNotePlaceholder: 'ट्रांसफर संदर्भ / नोट (वैकल्पिक)',
+  saveCommissionSettingsBtn: 'दर और विवरण सहेजें',
+  commissionSavedFeedback: 'कमीशन विवरण सहेजे गए!',
+  paidOnLabel: 'भुगतान तिथि'
 };
 
 const bnBD: AffiliateTranslationSet = {
@@ -1176,7 +1306,23 @@ const bnBD: AffiliateTranslationSet = {
   masterCreateTitle: 'নতুন অ্যাফিলিয়েট নিবন্ধন',
   masterCreateSubtitle: 'ব্যক্তিগত বা দোকান অ্যাকাউন্ট তৈরি করুন এবং সাথে সাথে ইউনিক কোড ও QR কোড পান।',
   masterCreateSuccess: 'অ্যাফিলিয়েট সফলভাবে নিবন্ধিত হয়েছে!',
-  initialLocaleLabel: 'অ্যাফিলিয়েটের ভাষা'
+  initialLocaleLabel: 'অ্যাফিলিয়েটের ভাষা',
+  commissionRateLabel: 'কমিশন (%)',
+  payoutDetailsLabel: 'পেমেন্ট তথ্য (IBAN / বিকাশ / ব্যাংক)',
+  payoutDetailsPlaceholder: 'যেমন: ব্যাংক অ্যাকাউন্ট, IBAN...',
+  statCommissionPending: 'বকেয়া কমিশন',
+  statCommissionPaid: 'পরিশোধিত কমিশন',
+  colCommission: 'কমিশন ও পেমেন্ট',
+  commissionPaidBadge: 'পরিশোধিত',
+  commissionPendingBadge: 'বকেয়া',
+  commissionNoneBadge: 'কমিশন নেই',
+  payCommissionBtn: 'কমিশন পরিশোধ করুন',
+  markUnpaidBtn: 'পেমেন্ট বাতিল করুন',
+  payAllPendingBtn: 'সব বকেয়া পরিশোধ করুন',
+  paymentNotePlaceholder: 'ট্রান্সফার রেফারেন্স / নোট (ঐচ্ছিক)',
+  saveCommissionSettingsBtn: 'হার ও তথ্য সংরক্ষণ করুন',
+  commissionSavedFeedback: 'কমিশন তথ্য সংরক্ষিত হয়েছে!',
+  paidOnLabel: 'পরিশোধের তারিখ'
 };
 
 export const affiliateTranslations: Record<Locale, AffiliateTranslationSet> = {

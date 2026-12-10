@@ -4346,7 +4346,7 @@ const App: React.FC = () => {
         </div>
       )}
 
-      <div className={`flex ${(view === 'landing' || view === 'client-portal' || view === 'worker-portal' || view === 'login' || view === 'signup' || view === 'forgot-password') ? 'min-h-screen overflow-y-auto items-start' : 'h-screen overflow-hidden items-center'} bg-slate-50 relative w-full max-w-full overflow-x-hidden justify-center`}>
+      <div className={`flex ${(view === 'landing' || view === 'client-portal' || view === 'worker-portal' || view === 'affiliate' || view === 'login' || view === 'signup' || view === 'forgot-password') ? 'min-h-screen overflow-y-auto items-start' : 'h-screen overflow-hidden items-center'} bg-slate-50 relative w-full max-w-full overflow-x-hidden justify-center`}>
       {showCertificateModal && (
         <CertificateModal 
           company={certificateCompany || currentUser} 
