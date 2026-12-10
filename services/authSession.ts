@@ -1,5 +1,5 @@
 // Armazenamento de token Bearer exclusivamente em memória JS/React (nunca em localStorage/sessionStorage)
-type AuthRole = 'master' | 'user' | null;
+type AuthRole = 'master' | 'user' | 'affiliate' | null;
 
 let currentAuthToken: string | null = null;
 let currentAuthRole: AuthRole = null;
@@ -8,7 +8,7 @@ let currentAuthEmail: string | null = null;
 
 export function setAuthSession(params: {
   token: string;
-  role: 'master' | 'user';
+  role: 'master' | 'user' | 'affiliate';
   companyId?: string | null;
   email?: string | null;
 }) {

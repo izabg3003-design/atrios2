@@ -73,6 +73,7 @@ interface LandingPageProps {
   onDownloadApp: () => void;
   onOpenLegal: (type: 'terms' | 'privacy') => void;
   onOpenClientPortal?: () => void;
+  onOpenAffiliatePortal?: () => void;
   onOpenIntroBanners?: () => void;
   isIntroActive?: boolean;
   notificationPermission?: NotificationPermission;
@@ -97,11 +98,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onDownloadApp,
   onOpenLegal,
   onOpenClientPortal,
+  onOpenAffiliatePortal,
   onOpenIntroBanners,
   isIntroActive = false,
   notificationPermission,
   onRequestPushPermission
 }) => {
+  const affStr = React.useMemo(() => {
+    const map: Record<string, { nav: string; prompt: string; link: string; footerTitle: string; footerLink: string }> = {
+      'pt-PT': { nav: 'Afiliados', prompt: 'É loja ou parceiro?', link: 'Portal de Afiliados', footerTitle: 'Parcerias', footerLink: 'Programa de Afiliados' },
+      'pt-BR': { nav: 'Afiliados', prompt: 'É loja ou parceiro?', link: 'Portal de Afiliados', footerTitle: 'Parcerias', footerLink: 'Programa de Afiliados' },
+      'en-US': { nav: 'Affiliates', prompt: 'Store or partner?', link: 'Affiliate Portal', footerTitle: 'Partners', footerLink: 'Affiliate Program' },
+      'es-ES': { nav: 'Afiliados', prompt: '¿Eres tienda o socio?', link: 'Portal de Afiliados', footerTitle: 'Socios', footerLink: 'Programa de Afiliados' },
+      'fr-FR': { nav: 'Affiliés', prompt: 'Magasin ou partenaire ?', link: 'Portail Affiliés', footerTitle: 'Partenaires', footerLink: 'Programme d’Affiliation' },
+      'it-IT': { nav: 'Affiliati', prompt: 'Sei un negozio o partner?', link: 'Portale Affiliati', footerTitle: 'Partner', footerLink: 'Programma Affiliati' },
+      'ru-RU': { nav: 'Партнёрам', prompt: 'Вы магазин или партнёр?', link: 'Портал партнёров', footerTitle: 'Партнёрство', footerLink: 'Партнёрская программа' },
+      'hi-IN': { nav: 'एफिलिएट', prompt: 'क्या आप स्टोर या पार्टनर हैं?', link: 'एफिलिएट पोर्टल', footerTitle: 'पार्टनर', footerLink: 'एफिलिएट प्रोग्राम' },
+      'bn-BD': { nav: 'অ্যাফিলিয়েট', prompt: 'দোকান বা পার্টনার?', link: 'অ্যাফিলিয়েট পোর্টাল', footerTitle: 'অংশীদার', footerLink: 'অ্যাফিলিয়েট প্রোগ্রাম' }
+    };
+    return map[locale] || map['en-US'];
+  }, [locale]);
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [showClientRequestModal, setShowClientRequestModal] = useState(false);
   const [demoStep, setDemoStep] = useState(0);
@@ -549,6 +565,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       {ltx.nav.portalClient}
                     </button>
                   )}
+                  {onOpenAffiliatePortal && (
+                    <button
+                      onClick={() => { onOpenAffiliatePortal(); setMobileMenuOpen(false); }}
+                      className="w-full py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-900 border border-slate-200 rounded-xl font-bold text-xs uppercase tracking-wider text-center flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <QrCode size={14} className="text-[#ff5722]" />
+                      {affStr.link}
+                    </button>
+                  )}
                   <div className="flex gap-2">
                     <button
                       onClick={() => { onLogin(); setMobileMenuOpen(false); }}
@@ -666,6 +691,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
 
               </div>
+
+              {onOpenAffiliatePortal && (
+                <div className="max-w-xl pt-0.5">
+                  <button
+                    type="button"
+                    onClick={onOpenAffiliatePortal}
+                    className="w-full sm:w-auto py-2 px-3.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl inline-flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
+                      <QrCode size={14} className="text-[#ff5722] shrink-0" />
+                      <span>
+                        {affStr.prompt} <strong className="text-slate-950">{affStr.link}</strong>
+                      </span>
+                    </span>
+                    <ChevronRight size={13} className="text-slate-500 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                  </button>
+                </div>
+              )}
 
             </div>
 
@@ -1663,6 +1706,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <li className="flex items-center gap-1.5 pt-1 truncate">
                     <Shield size={13} className="text-[#ff5722] shrink-0" />
                     <button onClick={onOpenClientPortal} className="hover:text-[#ff5722] font-black text-[#ff5722] cursor-pointer truncate">{ltx.footer.clientPortal}</button>
+                  </li>
+                )}
+                {onOpenAffiliatePortal && (
+                  <li className="flex items-center gap-1.5 pt-0.5 truncate">
+                    <QrCode size={13} className="text-slate-700 shrink-0" />
+                    <button onClick={onOpenAffiliatePortal} className="hover:text-[#ff5722] font-bold text-slate-800 cursor-pointer truncate">{affStr.footerLink}</button>
                   </li>
                 )}
               </ul>

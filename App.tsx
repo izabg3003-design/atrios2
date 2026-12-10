@@ -8,6 +8,8 @@ import { WorkTimeTracker } from './components/WorkTimeTracker';
 import { ClientPortal } from './components/ClientPortal';
 import { WorkerPortal } from './components/WorkerPortal';
 import { ClientLiveChat } from './components/ClientLiveChat';
+import { AffiliatePortal, getStoredAffiliateSession } from './components/AffiliatePortal';
+import { getAffiliateStrings } from './components/affiliateTranslations';
 import { InstallPWA } from './components/InstallPWA';
 import { InAppPushBalloonContainer } from './components/InAppPushBalloon';
 import { PdfExportModal } from './components/PdfExportModal';
@@ -260,9 +262,13 @@ const App: React.FC = () => {
   const dpt = getDevicePushStrings(locale);
   const sys = getSystemStrings(locale);
 
-  const [view, setView] = useState<'landing' | 'login' | 'signup' | 'verify' | 'forgot-password' | 'app' | 'master' | 'client-portal' | 'worker-portal' | 'client-live-chat'>(() => {
+  const [view, setView] = useState<'landing' | 'login' | 'signup' | 'verify' | 'forgot-password' | 'app' | 'master' | 'client-portal' | 'worker-portal' | 'client-live-chat' | 'affiliate'>(() => {
     if (typeof window !== 'undefined') {
       const params = extractUrlRoutingParams();
+      const rawRef = (params.get('ref') || params.get('affiliate') || params.get('indicacao') || '').trim().toUpperCase();
+      if (rawRef) {
+        try { localStorage.setItem('atrios_pending_affiliate_ref', rawRef); } catch {}
+      }
       if (params.get('portal') === 'chat' || params.get('room') || params.get('chat_room') || params.get('roomId') || params.get('r') || params.get('live_chat') || params.get('view') === 'client-live-chat') {
         return 'client-live-chat';
       }
@@ -271,6 +277,12 @@ const App: React.FC = () => {
       }
       if (params.get('portal') === 'client' || params.get('view') === 'client-portal') {
         return 'client-portal';
+      }
+      if (params.get('view') === 'affiliate' || params.get('portal') === 'affiliate' || window.location.pathname === '/afiliados') {
+        return 'affiliate';
+      }
+      if (params.get('view') === 'signup' || (rawRef && !session?.companyId)) {
+        return 'signup';
       }
       if (params.get('view') === 'master') {
         return getAuthToken() && getAuthRole() === 'master' ? 'master' : 'login';
@@ -436,7 +448,18 @@ const App: React.FC = () => {
   const [showFullscreenIntro, setShowFullscreenIntro] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = extractUrlRoutingParams();
-      if (params.get('view') === 'master' || params.get('view') === 'login') return false;
+      const v = params.get('view');
+      if (
+        v === 'master' ||
+        v === 'login' ||
+        v === 'affiliate' ||
+        v === 'signup' ||
+        params.get('portal') === 'affiliate' ||
+        params.get('ref') ||
+        window.location.pathname === '/afiliados'
+      ) {
+        return false;
+      }
     }
     // Show intro banner initially before reaching landing page if not in a logged in user session
     if (session?.companyId) return false;
@@ -525,6 +548,27 @@ const App: React.FC = () => {
       // Portal do cliente
       if (portal === 'client' || urlView === 'client-portal') {
         setView('client-portal');
+        return;
+      }
+
+      // Capturar código de afiliado via QR Code / link (?ref=...)
+      const urlRefCode = (params.get('ref') || params.get('affiliate') || params.get('indicacao') || '').trim().toUpperCase();
+      if (urlRefCode) {
+        try { localStorage.setItem('atrios_pending_affiliate_ref', urlRefCode); } catch {}
+        setReferralCodeInput(urlRefCode);
+      }
+
+      // Portal de Afiliados (?view=affiliate ou /afiliados)
+      if (urlView === 'affiliate' || portal === 'affiliate' || window.location.pathname === '/afiliados') {
+        setShowFullscreenIntro(false);
+        setView('affiliate');
+        return;
+      }
+
+      // Cadastro direto via QR Code de Afiliado (?ref=...&view=signup)
+      if ((urlView === 'signup' || urlRefCode) && !currentUser) {
+        setShowFullscreenIntro(false);
+        setView('signup');
         return;
       }
 
@@ -875,6 +919,26 @@ const App: React.FC = () => {
         );
       }
 
+      if (targetLower === 'affiliates') {
+        return Boolean(currentView === 'affiliate' || getStoredAffiliateSession());
+      }
+
+      const affSess = getStoredAffiliateSession();
+      if (affSess?.affiliate?.id && (currentView === 'affiliate' || !activeUser)) {
+        const affIdLower = String(affSess.affiliate.id).toLowerCase().trim();
+        const affCompIdLower = `affiliate_${affIdLower}`;
+        const affEmailLower = String(affSess.affiliate.email || '').toLowerCase().trim();
+        const dataAffId = String(data?.affiliateId || '').toLowerCase().trim();
+        if (
+          targetLower === affCompIdLower ||
+          dataCompId === affCompIdLower ||
+          (dataAffId && dataAffId === affIdLower) ||
+          (affEmailLower && (targetLower === affEmailLower || dataEmail === affEmailLower))
+        ) {
+          return true;
+        }
+      }
+
       if (!activeUser) {
         return false;
       }
@@ -1142,14 +1206,32 @@ const App: React.FC = () => {
               isMatch = !isMasterView && currentView !== 'client-portal';
             } else if (targetLower === 'client' || targetLower === 'clients') {
               isMatch = currentView === 'client-portal';
+            } else if (targetLower === 'affiliates') {
+              isMatch = Boolean(currentView === 'affiliate' || getStoredAffiliateSession());
             } else if (!isMasterView) {
-              // Alvo específico privado: apenas o utilizador autenticado correspondente ou cliente autenticado no portal
+              // Alvo específico privado: apenas o utilizador autenticado correspondente, afiliado autenticado ou cliente autenticado no portal
               const dataCompId = String(data?.companyId || '').toLowerCase().trim();
               const dataEmail = String(data?.email || '').toLowerCase().trim();
               const dataPhone = String(data?.clientPhone || data?.phone || '').replace(/\D/g, '');
               const targetDigits = targetLower.replace(/\D/g, '');
 
-              if (currentView === 'client-portal') {
+              const affSess = getStoredAffiliateSession();
+              if (affSess?.affiliate?.id && (currentView === 'affiliate' || !activeUser)) {
+                const affIdLower = String(affSess.affiliate.id).toLowerCase().trim();
+                const affCompIdLower = `affiliate_${affIdLower}`;
+                const affEmailLower = String(affSess.affiliate.email || '').toLowerCase().trim();
+                const dataAffId = String(data?.affiliateId || '').toLowerCase().trim();
+                if (
+                  targetLower === affCompIdLower ||
+                  dataCompId === affCompIdLower ||
+                  (dataAffId && dataAffId === affIdLower) ||
+                  (affEmailLower && (targetLower === affEmailLower || dataEmail === affEmailLower))
+                ) {
+                  isMatch = true;
+                }
+              }
+
+              if (!isMatch && currentView === 'client-portal') {
                 let clientPhone = '';
                 try {
                   clientPhone = (localStorage.getItem('atrios_client_session_phone') || '').replace(/\D/g, '');
@@ -1159,7 +1241,7 @@ const App: React.FC = () => {
                     (targetDigits.length >= 6 && (clientPhone === targetDigits || clientPhone.endsWith(targetDigits) || targetDigits.endsWith(clientPhone))) ||
                     (dataPhone.length >= 6 && (clientPhone === dataPhone || clientPhone.endsWith(dataPhone) || dataPhone.endsWith(clientPhone)));
                 }
-              } else if (activeUser) {
+              } else if (!isMatch && activeUser) {
                 const activeId = String(activeUser.id || '').toLowerCase().trim();
                 const activeEmail = String(activeUser.email || '').toLowerCase().trim();
                 const activePhone = String(activeUser.phone || activeUser.contactPhone || '').replace(/\D/g, '');
@@ -1253,8 +1335,10 @@ const App: React.FC = () => {
       } catch (e) {}
 
       const hasActiveMasterAuth = getAuthRole() === 'master' && Boolean(getAuthToken());
-      const isMaster = view === 'master' || (hasActiveMasterAuth && !currentUser && view !== 'client-portal');
+      const isMaster = view === 'master' || (hasActiveMasterAuth && !currentUser && view !== 'client-portal' && view !== 'affiliate');
       const isClient = view === 'client-portal';
+      const affSession = getStoredAffiliateSession();
+      const isAffiliateActive = !isMaster && !isClient && Boolean(affSession?.affiliate?.id) && (view === 'affiliate' || !currentUser);
       let clientSessionPhone = '';
       if (isClient) {
         try {
@@ -1265,36 +1349,51 @@ const App: React.FC = () => {
       const nonMasterKnown =
         knownIdentity &&
         String(knownIdentity.id || '').toLowerCase() !== 'master' &&
-        String(knownIdentity.role || '').toLowerCase() !== 'master'
+        String(knownIdentity.role || '').toLowerCase() !== 'master' &&
+        String(knownIdentity.role || '').toLowerCase() !== 'affiliate'
           ? knownIdentity
           : null;
 
-      const effectiveUser = isClient
+      const effectiveUser = isClient || isAffiliateActive
         ? null
         : (currentUser || nonMasterKnown);
 
       const cId = isMaster
         ? 'master'
-        : (isClient ? (clientSessionPhone || 'client') : (effectiveUser?.id || 'guest'));
+        : isAffiliateActive
+          ? `affiliate_${affSession!.affiliate.id}`
+          : (isClient ? (clientSessionPhone || 'client') : (effectiveUser?.id || 'guest'));
       const uPlan = isMaster
         ? 'master'
-        : (isClient ? 'client' : (effectiveUser?.plan || 'free'));
+        : isAffiliateActive
+          ? 'affiliate'
+          : (isClient ? 'client' : (effectiveUser?.plan || 'free'));
       const uEmail = isClient
         ? ''
-        : (currentUser?.email || (isMaster ? getActiveMasterEmail() : (effectiveUser?.email || '')));
+        : isAffiliateActive
+          ? (affSession!.affiliate.email || '')
+          : (currentUser?.email || (isMaster ? getActiveMasterEmail() : (effectiveUser?.email || '')));
       const uRole = isMaster
         ? 'master'
-        : (isClient ? 'client' : (effectiveUser?.role || (cId === 'guest' ? 'guest' : 'user')));
+        : isAffiliateActive
+          ? 'affiliate'
+          : (isClient ? 'client' : (effectiveUser?.role || (cId === 'guest' ? 'guest' : 'user')));
       const uName = isMaster
         ? 'Master Admin'
-        : (isClient
-            ? (clientSessionPhone ? `Cliente (${clientSessionPhone})` : 'Cliente')
-            : (currentUser?.name || currentUser?.companyName || effectiveUser?.name || 'Visitante'));
+        : isAffiliateActive
+          ? (affSession!.affiliate.type === 'store'
+              ? (affSession!.affiliate.storeName || affSession!.affiliate.name)
+              : affSession!.affiliate.name)
+          : (isClient
+              ? (clientSessionPhone ? `Cliente (${clientSessionPhone})` : 'Cliente')
+              : (currentUser?.name || currentUser?.companyName || effectiveUser?.name || 'Visitante'));
       const uPhone = isMaster
         ? ''
-        : (isClient
-            ? clientSessionPhone
-            : (currentUser?.phone || currentUser?.contactPhone || effectiveUser?.phone || ''));
+        : isAffiliateActive
+          ? (affSession!.affiliate.phone || '')
+          : (isClient
+              ? clientSessionPhone
+              : (currentUser?.phone || currentUser?.contactPhone || effectiveUser?.phone || ''));
 
       const effectiveLocale = isMaster
         ? (masterLocaleRef.current || 'pt-PT')
@@ -1824,6 +1923,59 @@ const App: React.FC = () => {
     }
   }, [view]);
   const [companyName, setCompanyName] = useState('');
+  const [referralCodeInput, setReferralCodeInput] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const params = extractUrlRoutingParams();
+      const fromUrl = (params.get('ref') || params.get('affiliate') || params.get('indicacao') || '').trim().toUpperCase();
+      if (fromUrl) return fromUrl;
+      return (localStorage.getItem('atrios_pending_affiliate_ref') || '').trim().toUpperCase();
+    } catch {
+      return '';
+    }
+  });
+  const [referralValidation, setReferralValidation] = useState<{
+    checking: boolean;
+    valid: boolean;
+    displayName?: string;
+    affiliateId?: string;
+    code?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const clean = referralCodeInput.trim().toUpperCase();
+    if (!clean || clean.length < 4) {
+      setReferralValidation(null);
+      return;
+    }
+    let cancelled = false;
+    setReferralValidation({ checking: true, valid: false });
+    const timer = setTimeout(() => {
+      fetch(`/api/affiliates/validate-code/${encodeURIComponent(clean)}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (cancelled) return;
+          if (d?.valid) {
+            setReferralValidation({
+              checking: false,
+              valid: true,
+              displayName: d.displayName,
+              affiliateId: d.affiliateId,
+              code: d.code
+            });
+          } else {
+            setReferralValidation({ checking: false, valid: false });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setReferralValidation(null);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [referralCodeInput]);
 
   const [settingsLogo, setSettingsLogo] = useState<string | undefined>(undefined);
   const [settingsCompanyName, setSettingsCompanyName] = useState('');
@@ -2197,17 +2349,27 @@ const App: React.FC = () => {
         const currentId = currentUserRef.current?.id;
         if (!currentId) return;
 
-        // 1. Polling de status e permissão da empresa em tempo real na cloud (a cada 2s)
+        // 1. Polling de status e permissão da empresa em tempo real na cloud + servidor híbrido autoritativo
         try {
-          const { data: cloudComp } = await safeFetch<any>(
-            supabase.from('companies').select('*').eq('id', currentId).maybeSingle()
-          );
-          if (cloudComp) {
-            const mappedComp = mapCompanyFromSupabase(cloudComp);
+          const [{ data: cloudComp }, hybridStatusRes] = await Promise.all([
+            safeFetch<any>(supabase.from('companies').select('*').eq('id', currentId).maybeSingle()),
+            fetch(`/api/hybrid/company-status/${encodeURIComponent(currentId)}`, { cache: 'no-store' })
+              .then(r => (r.ok ? r.json() : null))
+              .catch(() => null)
+          ]);
+          const serverComp = hybridStatusRes?.found && hybridStatusRes?.company ? hybridStatusRes.company : null;
+          const mergedSource = cloudComp || serverComp;
+          if (mergedSource) {
+            const mappedComp = mapCompanyFromSupabase(mergedSource);
+            if (hybridStatusRes?.found && typeof hybridStatusRes.isBlocked === 'boolean') {
+              mappedComp.isBlocked = hybridStatusRes.isBlocked;
+            }
             const curr = currentUserRef.current;
             if (curr && mappedComp) {
               const prevCanEdit = Boolean(curr.canEditSensitiveData);
               const newCanEdit = Boolean(mappedComp.canEditSensitiveData);
+              const prevBlocked = Boolean(curr.isBlocked);
+              const newBlocked = Boolean(mappedComp.isBlocked);
 
               const wasTrialExpiredNow =
                 curr.plan !== PlanType.FREE &&
@@ -2248,7 +2410,7 @@ const App: React.FC = () => {
                 curr.plan !== mappedComp.plan ||
                 curr.unlockRequested !== mappedComp.unlockRequested ||
                 curr.subscriptionExpiresAt !== mappedComp.subscriptionExpiresAt ||
-                Boolean(curr.isBlocked) !== Boolean(mappedComp.isBlocked) ||
+                prevBlocked !== newBlocked ||
                 prevCanEdit !== newCanEdit
               ) {
                 const updatedUser: Company = {
@@ -2258,6 +2420,10 @@ const App: React.FC = () => {
                 setCurrentUser(updatedUser);
                 currentUserRef.current = updatedUser;
                 saveCompany(updatedUser);
+                if (prevBlocked && !newBlocked) {
+                  // Conta foi reativada: forçar re-sincronização imediata da subscrição push
+                  window.dispatchEvent(new Event('atrios_push_permission_updated'));
+                }
                 if (wasTrialExpiredNow) {
                   const notifyKey = `${curr.id}:${curr.subscriptionExpiresAt}`;
                   if (expiredNotifiedKeyRef.current !== notifyKey) {
@@ -2547,10 +2713,24 @@ const App: React.FC = () => {
           console.log(`Hidratação concluída. ${currentBudgets.length} orçamentos, ${currentOrders.length} pedidos e ${currentMessages.length} mensagens carregados.`);
           
           const all = getStoredCompanies();
-          const updated = all.find(c => String(c.id) === String(currentUser.id));
+          let updated = all.find(c => String(c.id) === String(currentUser.id));
+          try {
+            const stRes = await fetch(`/api/hybrid/company-status/${encodeURIComponent(currentUser.id)}`, { cache: 'no-store' });
+            if (stRes.ok) {
+              const stJson = await stRes.json();
+              if (stJson?.found && updated && typeof stJson.isBlocked === 'boolean') {
+                updated = { ...updated, isBlocked: stJson.isBlocked };
+                saveCompany(updated);
+              }
+            }
+          } catch {}
           if (updated) {
+            const wasBlocked = Boolean(currentUser.isBlocked);
             setCurrentUser(updated);
             currentUserRef.current = updated;
+            if (wasBlocked && !updated.isBlocked) {
+              window.dispatchEvent(new Event('atrios_push_permission_updated'));
+            }
             const manualSelected = (() => {
               try { return localStorage.getItem('atrios_locale_manual') === 'true'; } catch { return false; }
             })();
@@ -2964,13 +3144,33 @@ const App: React.FC = () => {
     const nowIso = new Date().toISOString();
     const companyMapped = mapCompanyFromSupabase(companyData);
     const firstLoginAt = companyMapped.firstLoginAt || (companyData as any).first_login_at || (companyData as any).firstLoginAt || companyMapped.lastSeenAt || nowIso;
+    let authoritativeBlocked = Boolean(companyMapped.isBlocked);
+
+    try {
+      const statusRes = await Promise.race([
+        fetch(`/api/hybrid/company-status/${encodeURIComponent(companyMapped.id)}`, { cache: 'no-store' })
+          .then(r => (r.ok ? r.json() : null))
+          .catch(() => null),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 2000))
+      ]);
+      if (statusRes?.found && typeof statusRes.isBlocked === 'boolean') {
+        authoritativeBlocked = statusRes.isBlocked;
+      }
+    } catch {}
+
     const company: Company = {
       ...companyMapped,
+      isBlocked: authoritativeBlocked,
       firstLoginAt,
       lastSeenAt: nowIso,
       last_seen_at: nowIso
     };
     (company as any).first_login_at = firstLoginAt;
+
+    if (company.isBlocked) {
+      alert(t.masterAccountBlocked);
+      return;
+    }
 
     if (!companyData.firstLoginAt && !(companyData as any).first_login_at) {
       safeFetch(supabase.from('companies').update({ firstLoginAt }).eq('id', company.id)).catch(() => {});
@@ -3010,12 +3210,7 @@ const App: React.FC = () => {
       }
     } catch (e) {}
 
-    saveCompany(company); // Atualiza/Salva no local storage e no servidor híbrido
-
-    if (company.isBlocked) {
-      alert(t.masterAccountBlocked);
-      return;
-    }
+    await saveCompany(company); // Atualiza/Salva no local storage e no servidor híbrido com status desbloqueado atualizado
     if (!company.verified) {
       setView('verify');
       return;
@@ -3062,6 +3257,10 @@ const App: React.FC = () => {
     setCurrentUser(company);
     currentUserRef.current = company;
     saveSession(company.id, 'app', activeTab, currencyCode);
+    // Garantir re-vinculação imediata da subscrição WebPush ao dispositivo após login/desbloqueio
+    setTimeout(() => {
+      window.dispatchEvent(new Event('atrios_push_permission_updated'));
+    }, 250);
     
     // Track login event
     if (import.meta.env.VITE_GA_MEASUREMENT_ID || 'G-L75RSF4D1Y') {
@@ -3195,6 +3394,7 @@ const App: React.FC = () => {
     const nowIso = new Date().toISOString();
     const newCompanyId = Math.random().toString(36).substr(2, 9).toUpperCase();
     const autoQrCode = await generateCompanyQrCode(newCompanyId, window.location.origin);
+    const cleanRefCode = (referralCodeInput || '').trim().toUpperCase();
 
     const newCompany: Company = {
       id: newCompanyId,
@@ -3208,7 +3408,12 @@ const App: React.FC = () => {
       lastSeenAt: nowIso,
       last_seen_at: nowIso,
       lastLocale: locale,
-      qrCode: autoQrCode || ''
+      qrCode: autoQrCode || '',
+      ...(referralValidation?.valid
+        ? { referredByAffiliateId: referralValidation.affiliateId, referredByCode: referralValidation.code || cleanRefCode }
+        : cleanRefCode
+          ? { referredByCode: cleanRefCode }
+          : {})
     };
 
     fetch('/api/user/ping', {
@@ -3249,6 +3454,21 @@ const App: React.FC = () => {
       try {
         await syncToCloud('companies', newCompany);
       } catch {}
+    }
+
+    if (cleanRefCode) {
+      fetch('/api/affiliates/track-signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          referralCode: cleanRefCode,
+          companyId: newCompany.id,
+          companyName: cleanCompanyName,
+          companyEmail: cleanEmail,
+          plan: 'free'
+        })
+      }).catch(() => {});
+      try { localStorage.removeItem('atrios_pending_affiliate_ref'); } catch {}
     }
 
     // Salva a sessão imediatamente
@@ -4253,6 +4473,19 @@ const App: React.FC = () => {
             setView(currentUser ? 'app' : 'landing');
           }}
         />
+      ) : view === 'affiliate' ? (
+        <AffiliatePortal
+          locale={locale}
+          onLocaleChange={handleUserSelectLocale}
+          onBackToHome={() => {
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              url.search = '';
+              window.history.replaceState({}, document.title, url.pathname === '/afiliados' ? '/' : url.toString());
+            }
+            setView(currentUser ? 'app' : 'landing');
+          }}
+        />
       ) : view === 'client-portal' ? (
         <ClientPortal
           onBackToHome={() => setView('landing')}
@@ -4271,6 +4504,7 @@ const App: React.FC = () => {
           onDownloadApp={handlePwaDownload}
           onOpenLegal={(type) => setShowLegalModal(type)}
           onOpenClientPortal={() => setView('client-portal')}
+          onOpenAffiliatePortal={() => setView('affiliate')}
           onOpenIntroBanners={() => setShowFullscreenIntro(true)}
           isIntroActive={showFullscreenIntro}
           notificationPermission={notificationPermission}
@@ -4329,6 +4563,14 @@ const App: React.FC = () => {
             <div className="text-center space-y-4 pt-1">
               <p className="text-slate-500 font-medium text-xs">{t.noAccount} <button onClick={() => setView('signup')} className="font-bold text-amber-600 hover:text-amber-700 underline decoration-2 underline-offset-4">{t.registerHere}</button></p>
               <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  onClick={() => setView('affiliate')}
+                  className="inline-flex items-center justify-center gap-1.5 text-slate-700 hover:text-[#ff5722] font-bold text-xs transition-colors cursor-pointer"
+                >
+                  <QrCode size={14} className="text-[#ff5722]" />
+                  <span>{getAffiliateStrings(locale).landingHeroLink}</span>
+                </button>
                 <button onClick={() => setView('landing')} className="text-slate-400 font-black uppercase tracking-widest text-[10px] hover:text-slate-900 transition-colors">{t.backToLogin}</button>
                 <div className="flex items-center justify-center gap-4 pt-3 border-t border-slate-100">
                   <a href="https://www.facebook.com/atriossoftware" target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-blue-600 transition-colors">
@@ -4365,6 +4607,34 @@ const App: React.FC = () => {
               <div className="space-y-1.5">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t.passwordLabel}</label>
                 <input type="password" required value={password} onChange={e => setPassword(e.target.value)} className="w-full px-4 py-2.5 sm:py-3 rounded-xl bg-slate-50 border border-slate-200 outline-none focus:border-slate-900 transition-all font-bold text-sm text-slate-800" placeholder="••••••••" />
+              </div>
+              <div className="sm:col-span-2 space-y-1.5">
+                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">
+                  {getAffiliateStrings(locale).signupReferralLabel}
+                </label>
+                <input
+                  type="text"
+                  value={referralCodeInput}
+                  onChange={e => setReferralCodeInput(e.target.value.toUpperCase())}
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 outline-none focus:border-slate-900 transition-all font-mono font-bold text-sm text-slate-800 uppercase"
+                  placeholder={getAffiliateStrings(locale).signupReferralPlaceholder}
+                />
+                {referralValidation?.checking && (
+                  <p className="text-[11px] font-bold text-slate-500 ml-1">
+                    {getAffiliateStrings(locale).signupReferralChecking}
+                  </p>
+                )}
+                {referralValidation && !referralValidation.checking && referralValidation.valid && (
+                  <p className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 inline-flex items-center gap-1.5">
+                    <CheckCircle2 size={13} className="shrink-0" />
+                    <span>{getAffiliateStrings(locale).signupReferralValid} {referralValidation.displayName}</span>
+                  </p>
+                )}
+                {referralValidation && !referralValidation.checking && !referralValidation.valid && referralCodeInput.trim().length >= 4 && (
+                  <p className="text-[11px] font-bold text-amber-700 ml-1">
+                    {getAffiliateStrings(locale).signupReferralInvalid}
+                  </p>
+                )}
               </div>
               <div className="sm:col-span-2 pt-1">
                 <button type="submit" className="w-full py-3 sm:py-3.5 bg-slate-900 text-white rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider hover:bg-slate-800 transition-all shadow-lg active:scale-95">{t.registerBtn}</button>
@@ -4442,6 +4712,47 @@ const App: React.FC = () => {
             <div className="space-y-3 pt-2">
               <button onClick={handleVerify} className="w-full py-3 sm:py-3.5 bg-slate-900 text-white rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider hover:bg-slate-800 transition-all shadow-lg active:scale-95">{t.simulateVerify}</button>
               <button onClick={() => setView('login')} className="text-slate-400 font-black uppercase tracking-widest text-[10px] hover:text-slate-900 transition-colors">{t.backToLogin}</button>
+            </div>
+          </div>
+        </div>
+      ) : currentUser?.isBlocked ? (
+        <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-6">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-lg p-8 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center mx-auto">
+              <Lock size={26} />
+            </div>
+            <h2 className="text-xl font-black text-slate-950">{t.masterAccountBlocked}</h2>
+            <p className="text-xs text-slate-500 font-semibold">{currentUser.email}</p>
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const r = await fetch(`/api/hybrid/company-status/${encodeURIComponent(currentUser.id)}`, { cache: 'no-store' });
+                    if (r.ok) {
+                      const d = await r.json();
+                      if (d?.found && d.isBlocked === false) {
+                        const updated = { ...currentUser, isBlocked: false };
+                        setCurrentUser(updated);
+                        currentUserRef.current = updated;
+                        saveCompany(updated);
+                        window.dispatchEvent(new Event('atrios_push_permission_updated'));
+                      }
+                    }
+                  } catch {}
+                }}
+                className="flex-1 py-3 rounded-xl bg-slate-900 text-white text-xs font-black uppercase tracking-wider cursor-pointer"
+              >
+                <RefreshCw size={14} className="inline mr-1.5" />
+                {getAffiliateStrings(locale).refresh}
+              </button>
+              <button
+                type="button"
+                onClick={forceLogout}
+                className="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-black uppercase tracking-wider cursor-pointer"
+              >
+                {t.logout}
+              </button>
             </div>
           </div>
         </div>

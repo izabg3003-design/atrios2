@@ -1,0 +1,20 @@
+{
+  "affiliates": [
+    {
+      "id": "AFF-JTYDFE8",
+      "type": "individual",
+      "name": "izarelle",
+      "email": "izarelle@izarelle.com",
+      "passwordHash": "scrypt:fb2bf19da73419021fff31e27afd38f2:6150bd2d4fac3eea6d6b7f3b4e7128dc2d62fb21eb460b0340f47878fa14bdfea51a4f37077461f0305013f08a66a8f8eb6cb346ee0aebae67ff50f77d886092",
+      "phone": "123456",
+      "document": "13423464",
+      "code": "AF-IZAEPXH",
+      "locale": "pt-PT",
+      "active": true,
+      "createdAt": "2026-12-10T18:58:53.004Z",
+      "updatedAt": "2026-12-10T18:58:53.004Z"
+    }
+  ],
+  "referrals": [],
+  "sentPushKeys": []
+}

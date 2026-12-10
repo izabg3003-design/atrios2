@@ -166,6 +166,8 @@ export interface Company {
   last_seen_at?: string;
   customServices?: { id: string; name: string }[];
   masterNotes?: string;
+  referredByAffiliateId?: string;
+  referredByCode?: string;
 }
 
 export type AudienceType = 'all' | 'free' | 'premium_monthly' | 'premium_annual' | 'all_premium' | 'monthly_purchase' | 'annual_purchase' | 'landing';
@@ -390,4 +392,53 @@ export interface WorkTimeLog {
   createdAt: string;
 }
 
+export type AffiliateType = 'individual' | 'store';
 
+export type AffiliateSubscriptionStatus = 'free' | 'active' | 'cancelled' | 'expired' | 'blocked';
+
+export interface Affiliate {
+  id: string;
+  type: AffiliateType;
+  name: string;
+  storeName?: string;
+  email: string;
+  phone?: string;
+  document?: string;
+  code: string;
+  locale: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AffiliateReferral {
+  id: string;
+  affiliateId: string;
+  affiliateCode: string;
+  companyId: string;
+  companyName: string;
+  companyEmail: string;
+  plan: PlanType | string;
+  subscriptionStatus: AffiliateSubscriptionStatus;
+  lastPurchasePlan?: string;
+  lastPurchaseAmount?: number;
+  subscriptionExpiresAt?: string;
+  isBlocked?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AffiliateStats {
+  totalSignups: number;
+  freeSignups: number;
+  monthlySales: number;
+  annualSales: number;
+  activeSubscriptions: number;
+  cancelledOrExpired: number;
+  totalRevenue: number;
+}
+
+export interface AffiliateWithDashboard extends Affiliate {
+  referrals: AffiliateReferral[];
+  stats: AffiliateStats;
+}

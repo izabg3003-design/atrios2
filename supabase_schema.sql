@@ -163,6 +163,74 @@ CREATE TABLE IF NOT EXISTS public.translation_messages (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
+-- Colunas opcionais de afiliação na tabela companies
+ALTER TABLE IF EXISTS public.companies ADD COLUMN IF NOT EXISTS referred_by_affiliate_id TEXT;
+ALTER TABLE IF EXISTS public.companies ADD COLUMN IF NOT EXISTS referred_by_code TEXT;
+
+-- Tabela: affiliates (Afiliados Pessoa Física e Lojas)
+CREATE TABLE IF NOT EXISTS public.affiliates (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL DEFAULT 'individual',
+  name TEXT NOT NULL,
+  store_name TEXT,
+  email TEXT UNIQUE NOT NULL,
+  password TEXT,
+  phone TEXT,
+  document TEXT,
+  code TEXT UNIQUE NOT NULL,
+  locale TEXT DEFAULT 'pt-PT',
+  active BOOLEAN DEFAULT true,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_affiliates_code ON public.affiliates(code);
+CREATE INDEX IF NOT EXISTS idx_affiliates_email ON public.affiliates(email);
+CREATE INDEX IF NOT EXISTS idx_affiliates_type ON public.affiliates(type);
+
+-- Tabela: affiliate_referrals (Cadastros e Vendas por Afiliado)
+CREATE TABLE IF NOT EXISTS public.affiliate_referrals (
+  id TEXT PRIMARY KEY,
+  affiliate_id TEXT NOT NULL REFERENCES public.affiliates(id) ON DELETE CASCADE,
+  affiliate_code TEXT NOT NULL,
+  company_id TEXT NOT NULL,
+  company_name TEXT,
+  company_email TEXT,
+  plan TEXT DEFAULT 'free',
+  subscription_status TEXT DEFAULT 'free',
+  last_purchase_plan TEXT,
+  last_purchase_amount NUMERIC DEFAULT 0,
+  subscription_expires_at TEXT,
+  is_blocked BOOLEAN DEFAULT false,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+ALTER TABLE IF EXISTS public.affiliate_referrals ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT false;
+
+CREATE INDEX IF NOT EXISTS idx_aff_ref_affiliate_id ON public.affiliate_referrals(affiliate_id);
+CREATE INDEX IF NOT EXISTS idx_aff_ref_company_id ON public.affiliate_referrals(company_id);
+CREATE INDEX IF NOT EXISTS idx_aff_ref_status ON public.affiliate_referrals(subscription_status);
+
+-- View resumida de vendas por afiliado (opcional para consulta rápida no Supabase)
+CREATE OR REPLACE VIEW public.affiliate_sales_summary WITH (security_invoker = true) AS
+SELECT
+  a.id AS affiliate_id,
+  a.type,
+  COALESCE(NULLIF(a.store_name, ''), a.name) AS display_name,
+  a.email,
+  a.code,
+  a.active,
+  COUNT(r.id) AS total_signups,
+  COUNT(r.id) FILTER (WHERE r.subscription_status = 'free') AS free_signups,
+  COUNT(r.id) FILTER (WHERE COALESCE(r.last_purchase_plan, r.plan) = 'premium_monthly') AS monthly_sales,
+  COUNT(r.id) FILTER (WHERE COALESCE(r.last_purchase_plan, r.plan) = 'premium_annual') AS annual_sales,
+  COUNT(r.id) FILTER (WHERE r.subscription_status = 'active') AS active_subscriptions,
+  COALESCE(SUM(r.last_purchase_amount), 0) AS total_revenue
+FROM public.affiliates a
+LEFT JOIN public.affiliate_referrals r ON r.affiliate_id = a.id
+GROUP BY a.id, a.type, a.store_name, a.name, a.email, a.code, a.active;
+
 -- =========================================================================
 -- ATIVAÇÃO DE ROW LEVEL SECURITY (RLS) - PROTEÇÃO CONTRA VULNERABILIDADES
 -- =========================================================================
@@ -176,3 +244,5 @@ ALTER TABLE IF EXISTS public.job_offers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS public.candidates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS public.translation_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS public.transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.affiliates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.affiliate_referrals ENABLE ROW LEVEL SECURITY;

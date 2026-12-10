@@ -11,6 +11,7 @@ import {
   Upload,
   Trash2,
   CheckCircle,
+  XCircle,
   X,
   Lock,
   Unlock,
@@ -63,7 +64,11 @@ import {
   RefreshCw,
   ChevronDown,
   ChevronUp,
-  Menu
+  Menu,
+  QrCode,
+  Copy,
+  Check,
+  Store as StoreIcon
 } from 'lucide-react';
 import { 
   BarChart, 
@@ -77,8 +82,8 @@ import {
   PieChart,
   Pie
 } from 'recharts';
-import { Company, PlanType, AudienceType, GlobalNotification, SupportMessage, Transaction, Coupon, StoreOrder, Product, CustomOrderRequest, PushNotification, JobOffer, JobOfferStatus, Candidate, ClientServiceRequest, ServiceCategory } from '../types';
-import { generateCompanyQrCode } from '../services/qrcode';
+import { Company, PlanType, AudienceType, GlobalNotification, SupportMessage, Transaction, Coupon, StoreOrder, Product, CustomOrderRequest, PushNotification, JobOffer, JobOfferStatus, Candidate, ClientServiceRequest, ServiceCategory, AffiliateType, AffiliateWithDashboard, AffiliateReferral, AffiliateSubscriptionStatus } from '../types';
+import { generateCompanyQrCode, generateQrCodeForUrl, getAppPublicOrigin } from '../services/qrcode';
 import { 
   getStoredCompanies, 
   saveCompany, 
@@ -130,6 +135,7 @@ import { MasterHeroVideoSettings } from './MasterHeroVideoSettings';
 import { MasterIntroBannersSettings } from './MasterIntroBannersSettings';
 import { MasterBackupManager } from './MasterBackupManager';
 import { MasterAppUpdateManager } from './MasterAppUpdateManager';
+import { getAffiliateStrings } from './affiliateTranslations';
 import { registerPushSubscription, triggerInAppPush, triggerPushNotificationSubmit } from '../services/pushService';
 import { getAuthHeaders, getAuthEmail } from '../services/authSession';
 
@@ -181,11 +187,51 @@ interface MasterPanelProps {
 
 const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleChange }) => {
   const t = translations[locale];
+  const at = useMemo(() => getAffiliateStrings(locale), [locale]);
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
   const [isSyncing, setIsSyncing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'home' | 'users' | 'notifications' | 'messages' | 'coupons' | 'store' | 'products' | 'push' | 'jobs' | 'hero_video' | 'banners' | 'client_requests' | 'backup' | 'app_update'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'users' | 'affiliates' | 'notifications' | 'messages' | 'coupons' | 'store' | 'products' | 'push' | 'jobs' | 'hero_video' | 'banners' | 'client_requests' | 'backup' | 'app_update'>('home');
   const [mobileNavOpen, setMobileNavOpen] = useState(true);
+  const [newUsersSeenAt, setNewUsersSeenAt] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('atrios_master_seen_new_users_at');
+      const num = saved ? parseInt(saved, 10) : 0;
+      return isNaN(num) ? 0 : num;
+    } catch {
+      return 0;
+    }
+  });
+  const markNewUsersAsSeen = () => {
+    const now = Date.now();
+    setNewUsersSeenAt(now);
+    try {
+      localStorage.setItem('atrios_master_seen_new_users_at', String(now));
+    } catch {}
+  };
+
+  // Affiliates Management State
+  const [affiliatesList, setAffiliatesList] = useState<AffiliateWithDashboard[]>([]);
+  const [affiliatesLoading, setAffiliatesLoading] = useState(false);
+  const [affiliatesSearch, setAffiliatesSearch] = useState('');
+  const [selectedAffiliateDetail, setSelectedAffiliateDetail] = useState<AffiliateWithDashboard | null>(null);
+  const [selectedAffiliateQr, setSelectedAffiliateQr] = useState('');
+  const [affiliateDetailCopied, setAffiliateDetailCopied] = useState<'code' | 'link' | null>(null);
+  const [affiliatePublicOrigin, setAffiliatePublicOrigin] = useState<string>(
+    typeof window !== 'undefined' ? window.location.origin : 'https://atrios.app'
+  );
+  const [showCreateAffiliateModal, setShowCreateAffiliateModal] = useState(false);
+  const [newAffType, setNewAffType] = useState<AffiliateType>('individual');
+  const [newAffName, setNewAffName] = useState('');
+  const [newAffStoreName, setNewAffStoreName] = useState('');
+  const [newAffEmail, setNewAffEmail] = useState('');
+  const [newAffPhone, setNewAffPhone] = useState('');
+  const [newAffDocument, setNewAffDocument] = useState('');
+  const [newAffPassword, setNewAffPassword] = useState('');
+  const [newAffLocale, setNewAffLocale] = useState<Locale>(locale);
+  const [isCreatingAffiliate, setIsCreatingAffiliate] = useState(false);
+  const [createAffiliateError, setCreateAffiliateError] = useState<string | null>(null);
+  const [createAffiliateSuccess, setCreateAffiliateSuccess] = useState<string | null>(null);
   const [activeNotifications, setActiveNotifications] = useState<GlobalNotification[]>([]);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [targetAudience, setTargetAudience] = useState<AudienceType>('all');
@@ -426,8 +472,58 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     document.body.removeChild(link);
   };
 
+  const loadAffiliates = async (silent = false) => {
+    if (!silent) setAffiliatesLoading(true);
+    try {
+      const res = await fetch('/api/master/affiliates', {
+        headers: getAuthHeaders(),
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.affiliates)) {
+          setAffiliatesList(data.affiliates);
+          setSelectedAffiliateDetail(prev => {
+            if (!prev) return null;
+            return data.affiliates.find((a: AffiliateWithDashboard) => a.id === prev.id) || null;
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('Could not fetch master affiliates:', err);
+    } finally {
+      if (!silent) setAffiliatesLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    getAppPublicOrigin()
+      .then(origin => {
+        if (origin) setAffiliatePublicOrigin(origin);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!selectedAffiliateDetail?.code) {
+      setSelectedAffiliateQr('');
+      return;
+    }
+    const url = `${affiliatePublicOrigin}/?ref=${encodeURIComponent(selectedAffiliateDetail.code)}&view=signup`;
+    let cancelled = false;
+    generateQrCodeForUrl(url)
+      .then(qr => {
+        if (!cancelled && qr) setSelectedAffiliateQr(qr);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAffiliateDetail?.id, selectedAffiliateDetail?.code, affiliatePublicOrigin]);
+
   const loadData = async () => {
     setIsSyncing(true);
+    void loadAffiliates(true);
     try {
       setActiveNotifications(getGlobalNotifications());
 
@@ -1470,19 +1566,20 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   // Contagem de Solicitações de Desbloqueio
   const pendingRequestsCount = useMemo(() => companies.filter(c => Boolean(c.unlockRequested || (c as any).unlock_requested || (c as any).unlockrequested)).length, [companies]);
 
-  // Contagem de Novos Utilizadores (cadastrados recentemente nos últimos 7 dias)
+  // Contagem de Novos Utilizadores (cadastrados nos últimos 7 dias e ainda não vistos no Master)
   const recentNewUsersCount = useMemo(() => {
     const now = Date.now();
     const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+    const cutoff = Math.max(sevenDaysAgo, newUsersSeenAt || 0);
     return companies.filter(c => {
       if (isMasterPanelEmail(c.email)) return false;
       if (!c.createdAt) return false;
       const createdTime = new Date(c.createdAt).getTime();
-      return !isNaN(createdTime) && createdTime >= sevenDaysAgo;
+      return !isNaN(createdTime) && createdTime >= sevenDaysAgo && createdTime > cutoff;
     }).length;
-  }, [companies]);
+  }, [companies, newUsersSeenAt]);
 
-  // Total de novidades/pendências na aba de Utilizadores (desbloqueios + novos cadastros)
+  // Total de novidades/pendências na aba de Utilizadores (desbloqueios + novos cadastros não vistos)
   const totalUsersBadgeCount = useMemo(() => {
     return pendingRequestsCount + recentNewUsersCount;
   }, [pendingRequestsCount, recentNewUsersCount]);
@@ -1674,6 +1771,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
   const selectMasterTab = (tabId: typeof activeTab) => {
     setActiveTab(tabId);
+    if (tabId === 'users') {
+      markNewUsersAsSeen();
+    }
+    if (tabId === 'affiliates') {
+      void loadAffiliates();
+    }
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setMobileNavOpen(false);
     }
@@ -2014,6 +2117,15 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     if (!window.confirm(confirmMsg)) return;
 
     const updated = { ...company, isBlocked: willBlock };
+    try {
+      await fetch('/api/master/toggle-block', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ companyId: company.id, isBlocked: willBlock })
+      });
+    } catch (err) {
+      console.warn('Server toggle-block error:', err);
+    }
     await saveCompany(updated);
     try {
       await supabase.from('companies').update({ isBlocked: willBlock }).eq('id', company.id);
@@ -2116,6 +2228,17 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       } catch (e) { console.warn("Direct update error:", e); }
 
       broadcastUnlockStatus(company.id, false);
+      fetch('/api/affiliates/sync-referral-status', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          companyId: company.id,
+          companyName: company.name,
+          companyEmail: company.email,
+          plan: 'free',
+          triggerSalePush: false
+        })
+      }).catch(() => {});
       fetch('/api/push/notify-user', {
         method: 'POST',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -2166,6 +2289,18 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     } catch (e) { console.warn("Direct update error:", e); }
 
     broadcastUnlockStatus(company.id, currentCanEdit);
+    fetch('/api/affiliates/sync-referral-status', {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        companyId: company.id,
+        companyName: company.name,
+        companyEmail: company.email,
+        plan: selectedPlan,
+        subscriptionExpiresAt: expiresDate,
+        triggerSalePush: minutes >= 30 * 24 * 60
+      })
+    }).catch(() => {});
     const planLabelPt = isAnn ? 'Premium Anual' : 'Premium Mensal';
     const durationLabelPt = minutes === 2
       ? '2 minutos (Teste Rápido)'
@@ -3071,6 +3206,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               title: locale.startsWith('pt') ? 'Loja & Comercial' : 'Store & Commerce',
               dotClass: 'bg-emerald-400',
               items: [
+                { id: 'affiliates', label: at.masterTabLabel, icon: QrCode },
                 {
                   id: 'store',
                   label: t.masterStoreTab,
@@ -3264,7 +3400,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   </div>
                 </div>
                 <button
-                  onClick={() => setActiveTab('users')}
+                  onClick={() => selectMasterTab('users')}
                   className="px-5 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all border border-white/20 shrink-0"
                 >
                   Ver Tabela de Utilizadores →
@@ -3354,7 +3490,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
                 {totalUsersBadgeCount > 0 && (
                   <button
-                    onClick={() => setActiveTab('users')}
+                    onClick={() => selectMasterTab('users')}
                     className="p-5 bg-gradient-to-r from-emerald-500/20 to-emerald-600/10 border-2 border-emerald-500/40 hover:border-emerald-400 rounded-3xl flex items-center justify-between text-left transition-all group shadow-xl hover:scale-[1.01] cursor-pointer"
                   >
                     <div className="flex items-center gap-4">
@@ -3490,9 +3626,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   </span>
                 )}
                 {recentNewUsersCount > 0 && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black uppercase tracking-wider border border-emerald-500/30">
+                  <button
+                    type="button"
+                    onClick={markNewUsersAsSeen}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-black uppercase tracking-wider border border-emerald-500/30 cursor-pointer transition-colors"
+                    title="Ocultar aviso de novos utilizadores"
+                  >
                     +{recentNewUsersCount} Novo(s) Registo(s)
-                  </span>
+                  </button>
                 )}
               </div>
               <button 
@@ -3578,7 +3719,12 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   }).map(user => {
                     const onlineStatus = getUserOnlineStatus(user);
                     const isUnlockReq = Boolean(user.unlockRequested || (user as any).unlock_requested || (user as any).unlockrequested);
-                    const isNewUser = Boolean(user.createdAt && (Date.now() - new Date(user.createdAt).getTime() <= 7 * 24 * 60 * 60 * 1000));
+                    const isNewUser = Boolean(
+                      user.createdAt &&
+                      !isMasterPanelEmail(user.email) &&
+                      new Date(user.createdAt).getTime() >= Date.now() - 7 * 24 * 60 * 60 * 1000 &&
+                      new Date(user.createdAt).getTime() > (newUsersSeenAt || 0)
+                    );
                     return (
                       <tr key={user.id} className={`hover:bg-white/5 transition-colors group ${user.isBlocked ? 'opacity-50' : ''} ${isUnlockReq ? 'bg-red-500/20 border-l-4 border-l-red-500' : onlineStatus.isOnline ? 'bg-emerald-500/10 border-l-4 border-l-emerald-500' : ''}`}>
                         <td className="px-8 py-6">
@@ -5697,6 +5843,739 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             <MasterAppUpdateManager locale={locale} />
           </div>
         )}
+
+        {/* TAB: Afiliados (Pessoa Física vs Lojas + Acesso Completo aos Dados de Cada Afiliado) */}
+        {activeTab === 'affiliates' && (() => {
+          const q = affiliatesSearch.trim().toLowerCase();
+          const matchesQuery = (a: AffiliateWithDashboard) => {
+            if (!q) return true;
+            return (
+              (a.name || '').toLowerCase().includes(q) ||
+              (a.storeName || '').toLowerCase().includes(q) ||
+              (a.email || '').toLowerCase().includes(q) ||
+              (a.code || '').toLowerCase().includes(q) ||
+              (a.document || '').toLowerCase().includes(q)
+            );
+          };
+          const individuals = affiliatesList.filter(a => a.type === 'individual' && matchesQuery(a));
+          const stores = affiliatesList.filter(a => a.type === 'store' && matchesQuery(a));
+          const totalReferrals = affiliatesList.reduce((acc, a) => acc + (a.stats?.totalSignups || 0), 0);
+          const totalPaidSales = affiliatesList.reduce((acc, a) => acc + (a.stats?.monthlySales || 0) + (a.stats?.annualSales || 0), 0);
+
+          const handleToggleAffiliateActive = async (aff: AffiliateWithDashboard) => {
+            const nextActive = aff.active === false;
+            const res = await fetch(`/api/master/affiliates/${encodeURIComponent(aff.id)}`, {
+              method: 'PATCH',
+              headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ active: nextActive })
+            });
+            if (res.ok) {
+              await loadAffiliates(true);
+            }
+          };
+
+          const handleDeleteAffiliate = async (aff: AffiliateWithDashboard) => {
+            if (!window.confirm(at.masterConfirmDelete)) return;
+            const res = await fetch(`/api/master/affiliates/${encodeURIComponent(aff.id)}`, {
+              method: 'DELETE',
+              headers: getAuthHeaders()
+            });
+            if (res.ok) {
+              if (selectedAffiliateDetail?.id === aff.id) setSelectedAffiliateDetail(null);
+              await loadAffiliates(true);
+            }
+          };
+
+          const renderAffiliateCard = (aff: AffiliateWithDashboard) => {
+            const isStore = aff.type === 'store';
+            const displayName = isStore ? (aff.storeName || aff.name) : aff.name;
+            const st = aff.stats || {
+              totalSignups: 0,
+              freeSignups: 0,
+              monthlySales: 0,
+              annualSales: 0,
+              activeSubscriptions: 0,
+              cancelledOrExpired: 0,
+              totalRevenue: 0
+            };
+            return (
+              <div
+                key={aff.id}
+                className={`bg-slate-900/90 border border-white/10 rounded-3xl p-5 flex flex-col justify-between gap-4 transition-all hover:border-amber-500/40 ${
+                  aff.active === false ? 'opacity-65' : ''
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                        {isStore ? <StoreIcon size={20} /> : <User size={20} />}
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="text-sm font-black text-white truncate">{displayName}</h4>
+                        {isStore && aff.name && aff.name !== displayName && (
+                          <p className="text-[11px] text-slate-400 truncate">{aff.name}</p>
+                        )}
+                        <p className="text-[11px] text-slate-400 truncate">{aff.email}</p>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase border shrink-0 ${
+                        aff.active !== false
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                      }`}
+                    >
+                      {aff.active !== false ? at.masterStatusEnabled : at.masterStatusDisabled}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 font-mono font-bold text-amber-300">
+                      {aff.code}
+                    </span>
+                    {aff.phone && (
+                      <span className="text-slate-400 flex items-center gap-1">
+                        <Phone size={11} /> {aff.phone}
+                      </span>
+                    )}
+                    {aff.document && (
+                      <span className="text-slate-400 font-mono">
+                        {aff.document}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2 pt-1 text-center">
+                    <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5">
+                      <p className="text-[9px] font-black uppercase text-slate-400 truncate">{at.statTotalSignups}</p>
+                      <p className="text-sm font-black text-white tabular-nums mt-0.5">{st.totalSignups}</p>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5">
+                      <p className="text-[9px] font-black uppercase text-slate-400 truncate">{at.planFree}</p>
+                      <p className="text-sm font-black text-slate-300 tabular-nums mt-0.5">{st.freeSignups}</p>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5">
+                      <p className="text-[9px] font-black uppercase text-blue-300 truncate">{at.planMonthly}</p>
+                      <p className="text-sm font-black text-blue-400 tabular-nums mt-0.5">{st.monthlySales}</p>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5">
+                      <p className="text-[9px] font-black uppercase text-amber-300 truncate">{at.planAnnual}</p>
+                      <p className="text-sm font-black text-amber-400 tabular-nums mt-0.5">{st.annualSales}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-3 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAffiliateDetail(aff)}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Eye size={14} />
+                    <span>{at.masterViewDashboardBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAffiliateActive(aff)}
+                    className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 text-[11px] font-black uppercase cursor-pointer"
+                    title={aff.active !== false ? at.masterDeactivateBtn : at.masterActivateBtn}
+                  >
+                    {aff.active !== false ? at.masterDeactivateBtn : at.masterActivateBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAffiliate(aff)}
+                    className="p-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/20 text-rose-400 cursor-pointer"
+                    title={at.masterDeleteBtn}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          };
+
+          return (
+            <div className="space-y-8 animate-in fade-in">
+              {/* Top Summary & Controls */}
+              <div className="bg-white/5 border border-white/10 rounded-[2.5rem] p-6 sm:p-8 space-y-6">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-black italic text-amber-400 uppercase flex items-center gap-2.5">
+                      <QrCode size={24} /> {at.masterTitle}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-400 mt-1">{at.masterSubtitle}</p>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="relative">
+                      <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={affiliatesSearch}
+                        onChange={(e) => setAffiliatesSearch(e.target.value)}
+                        placeholder={at.searchPlaceholder}
+                        className="w-full sm:w-64 pl-9 pr-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-semibold text-white outline-none focus:border-amber-500"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreateAffiliateError(null);
+                        setNewAffLocale(locale);
+                        setShowCreateAffiliateModal(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider cursor-pointer"
+                    >
+                      <Plus size={15} />
+                      <span>{at.masterCreateAffiliateBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => loadAffiliates()}
+                      disabled={affiliatesLoading}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw size={14} className={affiliatesLoading ? 'animate-spin' : ''} />
+                      <span>{at.refresh}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {createAffiliateSuccess && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center justify-between gap-3">
+                    <span className="flex items-center gap-2">
+                      <CheckCircle size={16} />
+                      {createAffiliateSuccess}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCreateAffiliateSuccess(null)}
+                      className="text-emerald-300 hover:text-white cursor-pointer"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="bg-slate-950/60 border border-white/10 rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">{at.masterTotalAffiliates}</p>
+                    <p className="text-2xl font-black text-white tabular-nums mt-1">{affiliatesList.length}</p>
+                  </div>
+                  <div className="bg-slate-950/60 border border-white/10 rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">{at.typeIndividual} / {at.typeStore}</p>
+                    <p className="text-2xl font-black text-amber-400 tabular-nums mt-1">
+                      {affiliatesList.filter(a => a.type === 'individual').length} / {affiliatesList.filter(a => a.type === 'store').length}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950/60 border border-white/10 rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">{at.masterTotalReferrals}</p>
+                    <p className="text-2xl font-black text-blue-400 tabular-nums mt-1">{totalReferrals}</p>
+                  </div>
+                  <div className="bg-slate-950/60 border border-white/10 rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">{at.masterTotalPaidSales}</p>
+                    <p className="text-2xl font-black text-emerald-400 tabular-nums mt-1">{totalPaidSales}</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 1: Afiliados Pessoa Física */}
+              <div className="bg-white/5 border border-white/10 rounded-[2.5rem] p-6 sm:p-8 space-y-5">
+                <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-500/30 text-blue-400 flex items-center justify-center">
+                      <User size={20} />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-black text-white uppercase tracking-tight">{at.masterSectionIndividuals}</h3>
+                      <p className="text-xs text-slate-400">{individuals.length} {at.typeIndividual}</p>
+                    </div>
+                  </div>
+                </div>
+                {individuals.length === 0 ? (
+                  <p className="text-xs sm:text-sm text-slate-400 py-4">{at.masterNoIndividuals}</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {individuals.map(renderAffiliateCard)}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 2: Afiliados Lojas / Empresas */}
+              <div className="bg-white/5 border border-white/10 rounded-[2.5rem] p-6 sm:p-8 space-y-5">
+                <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/30 text-amber-400 flex items-center justify-center">
+                      <StoreIcon size={20} />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-black text-white uppercase tracking-tight">{at.masterSectionStores}</h3>
+                      <p className="text-xs text-slate-400">{stores.length} {at.typeStore}</p>
+                    </div>
+                  </div>
+                </div>
+                {stores.length === 0 ? (
+                  <p className="text-xs sm:text-sm text-slate-400 py-4">{at.masterNoStores}</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {stores.map(renderAffiliateCard)}
+                  </div>
+                )}
+              </div>
+
+              {/* Full Drill-Down Modal showing 100% of that affiliate's dedicated page data */}
+              {selectedAffiliateDetail && (() => {
+                const detail = selectedAffiliateDetail;
+                const refUrl = `${affiliatePublicOrigin}/?ref=${encodeURIComponent(detail.code)}&view=signup`;
+                const getRefStatusStyle = (st: AffiliateSubscriptionStatus) => {
+                  switch (st) {
+                    case 'active': return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+                    case 'cancelled': return 'bg-rose-500/20 text-rose-300 border-rose-500/30';
+                    case 'expired': return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+                    case 'blocked': return 'bg-slate-700 text-slate-300 border-slate-600';
+                    default: return 'bg-white/10 text-slate-300 border-white/15';
+                  }
+                };
+                const getRefStatusLabel = (st: AffiliateSubscriptionStatus) => {
+                  switch (st) {
+                    case 'active': return at.statusActive;
+                    case 'cancelled': return at.statusCancelled;
+                    case 'expired': return at.statusExpired;
+                    case 'blocked': return at.statusBlocked;
+                    default: return at.statusFree;
+                  }
+                };
+                const getRefPlanLabel = (p: string) => {
+                  const low = String(p || '').toLowerCase();
+                  if (low.includes('annual') || low.includes('anual')) return at.planAnnual;
+                  if (low.includes('month') || low.includes('mensal') || low.includes('premium')) return at.planMonthly;
+                  return at.planFree;
+                };
+                const copyDetailValue = async (val: string, kind: 'code' | 'link') => {
+                  try {
+                    await navigator.clipboard.writeText(val);
+                    setAffiliateDetailCopied(kind);
+                    setTimeout(() => setAffiliateDetailCopied(null), 2000);
+                  } catch {}
+                };
+
+                return (
+                  <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/85 p-3 sm:p-6 backdrop-blur-md">
+                    <div className="bg-slate-900 w-full max-w-5xl rounded-[2rem] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+                      <div className="p-6 border-b border-white/10 flex items-start justify-between gap-4 bg-white/[0.03]">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-12 h-12 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0">
+                            {detail.type === 'store' ? <StoreIcon size={22} /> : <User size={22} />}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+                              {at.masterDetailTitle} • {detail.type === 'store' ? at.typeStore : at.typeIndividual}
+                            </p>
+                            <h3 className="text-xl font-black text-white truncate">
+                              {detail.type === 'store' ? (detail.storeName || detail.name) : detail.name}
+                            </h3>
+                            <p className="text-xs text-slate-400 truncate">
+                              {detail.email} {detail.phone ? `• ${detail.phone}` : ''} {detail.document ? `• ${at.masterDocumentInfo}: ${detail.document}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAffiliateDetail(null)}
+                          className="p-2 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                        >
+                          <X size={20} />
+                        </button>
+                      </div>
+
+                      <div className="p-6 overflow-y-auto space-y-6">
+                        {/* Stats */}
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                          <div className="p-4 rounded-2xl bg-slate-950 border border-white/10">
+                            <p className="text-[10px] font-black uppercase text-slate-400">{at.statTotalSignups}</p>
+                            <p className="text-2xl font-black text-white tabular-nums mt-1">{detail.stats.totalSignups}</p>
+                          </div>
+                          <div className="p-4 rounded-2xl bg-slate-950 border border-white/10">
+                            <p className="text-[10px] font-black uppercase text-slate-400">{at.statFreeSignups}</p>
+                            <p className="text-2xl font-black text-slate-300 tabular-nums mt-1">{detail.stats.freeSignups}</p>
+                          </div>
+                          <div className="p-4 rounded-2xl bg-slate-950 border border-white/10">
+                            <p className="text-[10px] font-black uppercase text-blue-300">{at.statMonthlySales}</p>
+                            <p className="text-2xl font-black text-blue-400 tabular-nums mt-1">{detail.stats.monthlySales}</p>
+                          </div>
+                          <div className="p-4 rounded-2xl bg-slate-950 border border-white/10">
+                            <p className="text-[10px] font-black uppercase text-amber-300">{at.statAnnualSales}</p>
+                            <p className="text-2xl font-black text-amber-400 tabular-nums mt-1">{detail.stats.annualSales}</p>
+                          </div>
+                          <div className="p-4 rounded-2xl bg-slate-950 border border-white/10 col-span-2 sm:col-span-1">
+                            <p className="text-[10px] font-black uppercase text-emerald-300">{at.statActivePaid}</p>
+                            <p className="text-2xl font-black text-emerald-400 tabular-nums mt-1">{detail.stats.activeSubscriptions}</p>
+                          </div>
+                        </div>
+
+                        {/* Code, Link & QR Code */}
+                        <div className="bg-slate-950 border border-white/10 rounded-2xl p-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+                          <div className="md:col-span-8 space-y-3 min-w-0">
+                            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white/[0.04] border border-white/10">
+                              <div>
+                                <span className="text-[10px] font-black uppercase text-slate-400 block">{at.uniqueCodeLabel}</span>
+                                <span className="text-lg font-mono font-black text-amber-400">{detail.code}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => copyDetailValue(detail.code, 'code')}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-black text-white cursor-pointer"
+                              >
+                                {affiliateDetailCopied === 'code' ? <Check size={13} /> : <Copy size={13} />}
+                                <span>{affiliateDetailCopied === 'code' ? at.copiedFeedback : at.copyCodeBtn}</span>
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white/[0.04] border border-white/10">
+                              <div className="min-w-0 flex-1">
+                                <span className="text-[10px] font-black uppercase text-slate-400 block">{at.referralLinkLabel}</span>
+                                <p className="text-xs font-mono text-slate-300 truncate">{refUrl}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => copyDetailValue(refUrl, 'link')}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-black text-slate-950 cursor-pointer shrink-0"
+                              >
+                                {affiliateDetailCopied === 'link' ? <Check size={13} /> : <Copy size={13} />}
+                                <span>{affiliateDetailCopied === 'link' ? at.copiedFeedback : at.copyLinkBtn}</span>
+                              </button>
+                            </div>
+                          </div>
+                          <div className="md:col-span-4 flex flex-col items-center justify-center gap-2">
+                            {selectedAffiliateQr && (
+                              <img
+                                src={selectedAffiliateQr}
+                                alt={`QR ${detail.code}`}
+                                className="w-36 h-36 rounded-xl bg-white p-1.5"
+                              />
+                            )}
+                            {selectedAffiliateQr && (
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadImage(selectedAffiliateQr, `QRCode-${detail.code}.png`)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-black uppercase cursor-pointer"
+                              >
+                                <Download size={13} /> {at.downloadQrBtn}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Referrals Table */}
+                        <div className="bg-slate-950 border border-white/10 rounded-2xl overflow-hidden">
+                          <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+                            <h4 className="text-sm font-black uppercase text-white">{at.referralsSectionTitle} ({detail.referrals.length})</h4>
+                          </div>
+                          {detail.referrals.length === 0 ? (
+                            <p className="p-6 text-xs text-slate-400 text-center">{at.emptyReferralsTitle}</p>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs">
+                                <thead>
+                                  <tr className="bg-white/[0.03] border-b border-white/10 text-[10px] font-black uppercase text-slate-400">
+                                    <th className="px-4 py-3">{at.colUser}</th>
+                                    <th className="px-4 py-3">{at.colSignupDate}</th>
+                                    <th className="px-4 py-3">{at.colPlan}</th>
+                                    <th className="px-4 py-3">{at.colStatus}</th>
+                                    <th className="px-4 py-3">{at.colValue}</th>
+                                    <th className="px-4 py-3">{at.colRenewal}</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-white/5">
+                                  {detail.referrals.map((r: AffiliateReferral) => (
+                                    <tr key={r.id} className="hover:bg-white/[0.03]">
+                                      <td className="px-4 py-3">
+                                        <p className="font-black text-white">{r.companyName}</p>
+                                        <p className="text-[11px] text-slate-400">{r.companyEmail || r.companyId}</p>
+                                      </td>
+                                      <td className="px-4 py-3 text-slate-300 tabular-nums whitespace-nowrap">
+                                        {r.createdAt ? new Date(r.createdAt).toLocaleDateString(locale) : '—'}
+                                      </td>
+                                      <td className="px-4 py-3 font-bold text-slate-200 whitespace-nowrap">
+                                        {getRefPlanLabel(r.plan)}
+                                      </td>
+                                      <td className="px-4 py-3 whitespace-nowrap">
+                                        <span className={`px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase ${getRefStatusStyle(r.subscriptionStatus)}`}>
+                                          {getRefStatusLabel(r.subscriptionStatus)}
+                                        </span>
+                                      </td>
+                                      <td className="px-4 py-3 font-black text-white tabular-nums whitespace-nowrap">
+                                        {Number(r.lastPurchaseAmount || 0).toFixed(2)} €
+                                      </td>
+                                      <td className="px-4 py-3 text-slate-400 tabular-nums whitespace-nowrap">
+                                        {r.subscriptionExpiresAt ? new Date(r.subscriptionExpiresAt).toLocaleDateString(locale) : '—'}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-4 bg-slate-950 border-t border-white/10 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAffiliateDetail(null)}
+                          className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase cursor-pointer"
+                        >
+                          {at.close}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Modal Exclusivo Master: Cadastrar Novo Afiliado (Pessoa Física ou Loja) */}
+              {showCreateAffiliateModal && (
+                <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/85 p-3 sm:p-6 backdrop-blur-md">
+                  <div className="bg-slate-900 w-full max-w-2xl rounded-[2rem] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+                    <div className="p-6 border-b border-white/10 flex items-start justify-between gap-4 bg-white/[0.03]">
+                      <div>
+                        <p className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+                          {at.portalBadge}
+                        </p>
+                        <h3 className="text-xl font-black text-white mt-0.5">{at.masterCreateTitle}</h3>
+                        <p className="text-xs text-slate-400 mt-1">{at.masterCreateSubtitle}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateAffiliateModal(false)}
+                        className="p-2 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                      >
+                        <X size={20} />
+                      </button>
+                    </div>
+
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setCreateAffiliateError(null);
+                        setIsCreatingAffiliate(true);
+                        try {
+                          const res = await fetch('/api/affiliates/register', {
+                            method: 'POST',
+                            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                            body: JSON.stringify({
+                              type: newAffType,
+                              name: newAffName.trim(),
+                              storeName: newAffType === 'store' ? (newAffStoreName.trim() || newAffName.trim()) : undefined,
+                              email: newAffEmail.trim().toLowerCase(),
+                              phone: newAffPhone.trim(),
+                              document: newAffDocument.trim(),
+                              password: newAffPassword,
+                              locale: newAffLocale
+                            })
+                          });
+                          const data = await res.json();
+                          if (!res.ok || !data?.success) {
+                            setCreateAffiliateError(data?.error || at.authErrorGeneric);
+                            return;
+                          }
+                          setNewAffName('');
+                          setNewAffStoreName('');
+                          setNewAffEmail('');
+                          setNewAffPhone('');
+                          setNewAffDocument('');
+                          setNewAffPassword('');
+                          setShowCreateAffiliateModal(false);
+                          setCreateAffiliateSuccess(`${at.masterCreateSuccess} (${data.affiliate?.code || ''})`);
+                          await loadAffiliates(true);
+                          if (data.affiliate) {
+                            setSelectedAffiliateDetail(data.affiliate as AffiliateWithDashboard);
+                          }
+                        } catch {
+                          setCreateAffiliateError(at.authErrorGeneric);
+                        } finally {
+                          setIsCreatingAffiliate(false);
+                        }
+                      }}
+                      className="p-6 overflow-y-auto space-y-5"
+                    >
+                      {createAffiliateError && (
+                        <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold flex items-center gap-2">
+                          <AlertCircle size={16} className="shrink-0" />
+                          <span>{createAffiliateError}</span>
+                        </div>
+                      )}
+
+                      <div className="space-y-2">
+                        <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
+                          {at.accountTypeLabel}
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setNewAffType('individual')}
+                            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                              newAffType === 'individual'
+                                ? 'bg-amber-500/15 border-amber-400 text-white'
+                                : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                              newAffType === 'individual' ? 'bg-amber-500 text-slate-950' : 'bg-white/10 text-slate-400'
+                            }`}>
+                              <User size={18} />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-black">{at.typeIndividual}</p>
+                              <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{at.typeIndividualDesc}</p>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setNewAffType('store')}
+                            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                              newAffType === 'store'
+                                ? 'bg-amber-500/15 border-amber-400 text-white'
+                                : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                              newAffType === 'store' ? 'bg-amber-500 text-slate-950' : 'bg-white/10 text-slate-400'
+                            }`}>
+                              <StoreIcon size={18} />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-black">{at.typeStore}</p>
+                              <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{at.typeStoreDesc}</p>
+                            </div>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {newAffType === 'store' && (
+                          <div className="sm:col-span-2 space-y-1.5">
+                            <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
+                              {at.storeNameLabel}
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={newAffStoreName}
+                              onChange={(e) => setNewAffStoreName(e.target.value)}
+                              className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/10 text-sm font-semibold text-white outline-none focus:border-amber-500"
+                            />
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
+                            {newAffType === 'store' ? at.contactNameLabel : at.fullNameLabel}
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={newAffName}
+                            onChange={(e) => setNewAffName(e.target.value)}
+                            className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/10 text-sm font-semibold text-white outline-none focus:border-amber-500"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
+                            {at.phoneLabel}
+                          </label>
+                          <input
+                            type="tel"
+                            value={newAffPhone}
+                            onChange={(e) => setNewAffPhone(e.target.value)}
+                            className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/10 text-sm font-semibold text-white outline-none focus:border-amber-500"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
+                            {newAffType === 'store' ? at.documentLabelStore : at.documentLabelIndividual}
+                          </label>
+                          <input
+                            type="text"
+                            value={newAffDocument}
+                            onChange={(e) => setNewAffDocument(e.target.value)}
+                            className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/10 text-sm font-semibold text-white outline-none focus:border-amber-500"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
+                            {at.initialLocaleLabel}
+                          </label>
+                          <select
+                            value={newAffLocale}
+                            onChange={(e) => setNewAffLocale(e.target.value as Locale)}
+                            className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/10 text-sm font-semibold text-white outline-none focus:border-amber-500 cursor-pointer"
+                          >
+                            {LOCALE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.flag} {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
+                            {at.emailLabel}
+                          </label>
+                          <input
+                            type="email"
+                            required
+                            value={newAffEmail}
+                            onChange={(e) => setNewAffEmail(e.target.value)}
+                            placeholder="parceiro@exemplo.com"
+                            className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/10 text-sm font-semibold text-white outline-none focus:border-amber-500"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
+                            {at.passwordLabel}
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            minLength={4}
+                            value={newAffPassword}
+                            onChange={(e) => setNewAffPassword(e.target.value)}
+                            placeholder="••••••"
+                            className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/10 text-sm font-semibold text-white outline-none focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="pt-2 flex items-center justify-end gap-3 border-t border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => setShowCreateAffiliateModal(false)}
+                          className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-black text-xs uppercase cursor-pointer"
+                        >
+                          {at.cancel}
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isCreatingAffiliate}
+                          className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase cursor-pointer disabled:opacity-60"
+                        >
+                          {isCreatingAffiliate ? at.loading : at.registerBtn}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* TAB: Backup & Restauro Global da Base de Dados (Exclusivo Master) */}
         {activeTab === 'backup' && (

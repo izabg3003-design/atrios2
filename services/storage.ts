@@ -261,7 +261,9 @@ export const mapCompanyFromSupabase = (data: any): Company => {
     verified: raw.verified !== undefined ? Boolean(raw.verified) : (localComp?.verified !== undefined ? localComp.verified : true),
     customServices: parsedCustomServices,
     masterNotes: raw.masterNotes || raw.master_notes || raw.masternotes || localComp?.masterNotes || '',
-    lastLocale: raw.lastLocale || raw.last_locale || raw.lastlocale || localComp?.lastLocale
+    lastLocale: raw.lastLocale || raw.last_locale || raw.lastlocale || localComp?.lastLocale,
+    referredByAffiliateId: raw.referredByAffiliateId || raw.referred_by_affiliate_id || localComp?.referredByAffiliateId,
+    referredByCode: raw.referredByCode || raw.referred_by_code || localComp?.referredByCode
   };
 
   return mapped;

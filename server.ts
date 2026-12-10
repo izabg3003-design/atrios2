@@ -1114,6 +1114,613 @@ async function startServer() {
     }
   };
 
+  // =========================================================================
+  // MOTOR DE AFILIADOS (Pessoa Física & Lojas) — Persistência Híbrida + Cloud
+  // =========================================================================
+  const affiliatesDataFilePath = path.join(process.cwd(), "affiliates_data.json");
+  const AFFILIATES_APP_SETTINGS_ID = "affiliates_registry_v1";
+
+  interface AffiliateRecord {
+    id: string;
+    type: "individual" | "store";
+    name: string;
+    storeName?: string;
+    email: string;
+    passwordHash: string;
+    phone?: string;
+    document?: string;
+    code: string;
+    locale: string;
+    active: boolean;
+    createdAt: string;
+    updatedAt?: string;
+  }
+
+  interface AffiliateReferralRecord {
+    id: string;
+    affiliateId: string;
+    affiliateCode: string;
+    companyId: string;
+    companyName: string;
+    companyEmail: string;
+    plan: string;
+    subscriptionStatus: "free" | "active" | "cancelled" | "expired" | "blocked";
+    lastPurchasePlan?: string;
+    lastPurchaseAmount?: number;
+    subscriptionExpiresAt?: string;
+    isBlocked?: boolean;
+    createdAt: string;
+    updatedAt?: string;
+  }
+
+  interface AffiliatesStore {
+    affiliates: AffiliateRecord[];
+    referrals: AffiliateReferralRecord[];
+    sentPushKeys: string[];
+  }
+
+  let cachedAffiliatesStore: AffiliatesStore | null = null;
+  let lastAffiliatesSyncMs = 0;
+
+  const readLocalAffiliatesStore = (): AffiliatesStore => {
+    try {
+      if (fs.existsSync(affiliatesDataFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(affiliatesDataFilePath, "utf8"));
+        if (parsed && typeof parsed === "object") {
+          return {
+            affiliates: Array.isArray(parsed.affiliates) ? parsed.affiliates : [],
+            referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
+            sentPushKeys: Array.isArray(parsed.sentPushKeys) ? parsed.sentPushKeys : []
+          };
+        }
+      }
+    } catch (e) {
+      console.warn("[Affiliates] Failed reading affiliates_data.json:", e);
+    }
+    return { affiliates: [], referrals: [], sentPushKeys: [] };
+  };
+
+  const mergeAffiliateStores = (localStore: AffiliatesStore, cloudStore: AffiliatesStore | null): AffiliatesStore => {
+    if (!cloudStore) return localStore;
+    const affMap = new Map<string, AffiliateRecord>();
+    [...cloudStore.affiliates, ...localStore.affiliates].forEach((a) => {
+      if (!a?.id) return;
+      const prev = affMap.get(a.id);
+      if (!prev) {
+        affMap.set(a.id, a);
+      } else {
+        const prevTs = new Date(prev.updatedAt || prev.createdAt || 0).getTime() || 0;
+        const currTs = new Date(a.updatedAt || a.createdAt || 0).getTime() || 0;
+        affMap.set(a.id, currTs >= prevTs ? { ...prev, ...a } : { ...a, ...prev });
+      }
+    });
+
+    const refMap = new Map<string, AffiliateReferralRecord>();
+    [...cloudStore.referrals, ...localStore.referrals].forEach((r) => {
+      if (!r?.id && !r?.companyId) return;
+      const key = String(r.companyId || r.id);
+      const prev = refMap.get(key);
+      if (!prev) {
+        refMap.set(key, r);
+      } else {
+        const prevTs = new Date(prev.updatedAt || prev.createdAt || 0).getTime() || 0;
+        const currTs = new Date(r.updatedAt || r.createdAt || 0).getTime() || 0;
+        refMap.set(key, currTs >= prevTs ? { ...prev, ...r } : { ...r, ...prev });
+      }
+    });
+
+    const sentSet = new Set<string>([...(cloudStore.sentPushKeys || []), ...(localStore.sentPushKeys || [])]);
+    return {
+      affiliates: Array.from(affMap.values()),
+      referrals: Array.from(refMap.values()),
+      sentPushKeys: Array.from(sentSet).slice(-500)
+    };
+  };
+
+  const mapAffiliateRowToRecord = (row: any): AffiliateRecord | null => {
+    if (!row?.id || !row?.email || !row?.code) return null;
+    return {
+      id: String(row.id),
+      type: row.type === "store" ? "store" : "individual",
+      name: String(row.name || ""),
+      ...(row.store_name ? { storeName: String(row.store_name) } : {}),
+      email: String(row.email).toLowerCase().trim(),
+      passwordHash: String(row.password || ""),
+      phone: row.phone ? String(row.phone) : "",
+      document: row.document ? String(row.document) : "",
+      code: String(row.code).toUpperCase().trim(),
+      locale: String(row.locale || "pt-PT"),
+      active: row.active !== false,
+      createdAt: String(row.created_at || new Date().toISOString()),
+      updatedAt: String(row.updated_at || row.created_at || new Date().toISOString())
+    };
+  };
+
+  const mapAffiliateRecordToRow = (a: AffiliateRecord) => ({
+    id: a.id,
+    type: a.type === "store" ? "store" : "individual",
+    name: a.name,
+    store_name: a.type === "store" ? (a.storeName || a.name) : null,
+    email: String(a.email).toLowerCase().trim(),
+    password: a.passwordHash,
+    phone: a.phone || null,
+    document: a.document || null,
+    code: String(a.code).toUpperCase().trim(),
+    locale: a.locale || "pt-PT",
+    active: a.active !== false,
+    created_at: a.createdAt || new Date().toISOString(),
+    updated_at: a.updatedAt || a.createdAt || new Date().toISOString()
+  });
+
+  const mapReferralRowToRecord = (row: any): AffiliateReferralRecord | null => {
+    if (!row?.id || !row?.affiliate_id || !row?.company_id) return null;
+    return {
+      id: String(row.id),
+      affiliateId: String(row.affiliate_id),
+      affiliateCode: String(row.affiliate_code || "").toUpperCase().trim(),
+      companyId: String(row.company_id),
+      companyName: String(row.company_name || "Utilizador"),
+      companyEmail: String(row.company_email || "").toLowerCase().trim(),
+      plan: String(row.plan || "free"),
+      subscriptionStatus: (row.subscription_status || "free") as AffiliateReferralRecord["subscriptionStatus"],
+      ...(row.last_purchase_plan ? { lastPurchasePlan: String(row.last_purchase_plan) } : {}),
+      ...(row.last_purchase_amount !== null && row.last_purchase_amount !== undefined
+        ? { lastPurchaseAmount: Number(row.last_purchase_amount) || 0 }
+        : {}),
+      ...(row.subscription_expires_at ? { subscriptionExpiresAt: String(row.subscription_expires_at) } : {}),
+      isBlocked: Boolean(row.is_blocked),
+      createdAt: String(row.created_at || new Date().toISOString()),
+      updatedAt: String(row.updated_at || row.created_at || new Date().toISOString())
+    };
+  };
+
+  const mapReferralRecordToRow = (r: AffiliateReferralRecord) => ({
+    id: r.id,
+    affiliate_id: r.affiliateId,
+    affiliate_code: r.affiliateCode,
+    company_id: r.companyId,
+    company_name: r.companyName || null,
+    company_email: r.companyEmail || null,
+    plan: r.plan || "free",
+    subscription_status: r.subscriptionStatus || "free",
+    last_purchase_plan: r.lastPurchasePlan || null,
+    last_purchase_amount: typeof r.lastPurchaseAmount === "number" ? r.lastPurchaseAmount : 0,
+    subscription_expires_at: r.subscriptionExpiresAt || null,
+    is_blocked: Boolean(r.isBlocked),
+    created_at: r.createdAt || new Date().toISOString(),
+    updated_at: r.updatedAt || r.createdAt || new Date().toISOString()
+  });
+
+  const loadAffiliatesStore = async (forceCloud = false): Promise<AffiliatesStore> => {
+    const localStore = readLocalAffiliatesStore();
+    const now = Date.now();
+    if (!forceCloud && cachedAffiliatesStore && now - lastAffiliatesSyncMs < 10000) {
+      return cachedAffiliatesStore;
+    }
+
+    let sbAffTableCount = -1;
+    let sbRefTableCount = -1;
+    let cloudStore: AffiliatesStore | null = null;
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const [settingsRes, affRes, refRes] = await Promise.all([
+          supabase.from("app_settings").select("config_data").eq("id", AFFILIATES_APP_SETTINGS_ID).maybeSingle(),
+          supabase.from("affiliates").select("*"),
+          supabase.from("affiliate_referrals").select("*")
+        ]);
+
+        if (!affRes.error && Array.isArray(affRes.data)) {
+          sbAffTableCount = affRes.data.length;
+        }
+        if (!refRes.error && Array.isArray(refRes.data)) {
+          sbRefTableCount = refRes.data.length;
+        }
+
+        let parsedSettings: AffiliatesStore = { affiliates: [], referrals: [], sentPushKeys: [] };
+        if (settingsRes.data?.config_data) {
+          const parsed = typeof settingsRes.data.config_data === "string"
+            ? JSON.parse(settingsRes.data.config_data)
+            : settingsRes.data.config_data;
+          if (parsed && typeof parsed === "object") {
+            parsedSettings = {
+              affiliates: Array.isArray(parsed.affiliates) ? parsed.affiliates : [],
+              referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
+              sentPushKeys: Array.isArray(parsed.sentPushKeys) ? parsed.sentPushKeys : []
+            };
+          }
+        }
+
+        const tableAffiliates = Array.isArray(affRes.data)
+          ? affRes.data.map(mapAffiliateRowToRecord).filter((x): x is AffiliateRecord => Boolean(x))
+          : [];
+        const tableReferrals = Array.isArray(refRes.data)
+          ? refRes.data.map(mapReferralRowToRecord).filter((x): x is AffiliateReferralRecord => Boolean(x))
+          : [];
+
+        cloudStore = mergeAffiliateStores(parsedSettings, {
+          affiliates: tableAffiliates,
+          referrals: tableReferrals,
+          sentPushKeys: []
+        });
+      } catch (e) {
+        console.warn("[Affiliates] Cloud load warning:", e);
+      }
+    }
+
+    const merged = mergeAffiliateStores(localStore, cloudStore);
+    if (
+      process.env.SUPABASE_URL &&
+      process.env.SUPABASE_SERVICE_ROLE_KEY &&
+      ((sbAffTableCount === 0 && merged.affiliates.length > 0) ||
+        (sbRefTableCount === 0 && merged.referrals.length > 0))
+    ) {
+      void saveAffiliatesStore(merged);
+    }
+    cachedAffiliatesStore = merged;
+    lastAffiliatesSyncMs = now;
+    try {
+      fs.writeFileSync(affiliatesDataFilePath, JSON.stringify(merged, null, 2), "utf8");
+    } catch {}
+    return merged;
+  };
+
+  const saveAffiliatesStore = async (store: AffiliatesStore) => {
+    const trimmed: AffiliatesStore = {
+      affiliates: store.affiliates || [],
+      referrals: store.referrals || [],
+      sentPushKeys: (store.sentPushKeys || []).slice(-500)
+    };
+    cachedAffiliatesStore = trimmed;
+    lastAffiliatesSyncMs = Date.now();
+    try {
+      fs.writeFileSync(affiliatesDataFilePath, JSON.stringify(trimmed, null, 2), "utf8");
+    } catch (e) {
+      console.error("[Affiliates] Disk write error:", e);
+    }
+
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        await supabase.from("app_settings").upsert({
+          id: AFFILIATES_APP_SETTINGS_ID,
+          config_data: JSON.stringify(trimmed),
+          updated_at: new Date().toISOString()
+        });
+      } catch (e) {
+        console.warn("[Affiliates] Cloud app_settings save warning:", e);
+      }
+
+      if (trimmed.affiliates.length > 0) {
+        try {
+          const affRows = trimmed.affiliates.map(mapAffiliateRecordToRow);
+          const { error: affErr } = await supabase.from("affiliates").upsert(affRows, { onConflict: "id" });
+          if (affErr) console.warn("[Affiliates] Supabase affiliates table sync warning:", affErr.message);
+        } catch (e) {
+          console.warn("[Affiliates] Supabase affiliates table upsert error:", e);
+        }
+      }
+
+      if (trimmed.referrals.length > 0) {
+        try {
+          const refRows = trimmed.referrals.map(mapReferralRecordToRow);
+          const { error: refErr } = await supabase.from("affiliate_referrals").upsert(refRows, { onConflict: "id" });
+          if (refErr) console.warn("[Affiliates] Supabase affiliate_referrals table sync warning:", refErr.message);
+        } catch (e) {
+          console.warn("[Affiliates] Supabase affiliate_referrals table upsert error:", e);
+        }
+      }
+    }
+  };
+
+  const sanitizeAffiliatePublic = (aff: AffiliateRecord) => ({
+    id: aff.id,
+    type: aff.type,
+    name: aff.name,
+    storeName: aff.storeName || "",
+    email: aff.email,
+    phone: aff.phone || "",
+    document: aff.document || "",
+    code: aff.code,
+    locale: aff.locale || "pt-PT",
+    active: aff.active !== false,
+    createdAt: aff.createdAt,
+    updatedAt: aff.updatedAt || aff.createdAt
+  });
+
+  const generateUniqueAffiliateCode = (name: string, type: "individual" | "store", existingCodes: Set<string>): string => {
+    const cleaned = (name || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9]/g, "")
+      .toUpperCase();
+    const prefix = type === "store" ? "LJ" : "AF";
+    const stem = cleaned.slice(0, 3).padEnd(3, "X");
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    for (let i = 0; i < 40; i++) {
+      let rand = "";
+      for (let j = 0; j < 4; j++) {
+        rand += chars[Math.floor(Math.random() * chars.length)];
+      }
+      const candidate = `${prefix}-${stem}${rand}`;
+      if (!existingCodes.has(candidate)) return candidate;
+    }
+    return `${prefix}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+  };
+
+  const normalizePlanForAffiliate = (rawPlan?: string): "free" | "premium_monthly" | "premium_annual" => {
+    const p = String(rawPlan || "").toLowerCase().trim();
+    if (p.includes("annual") || p.includes("anual")) return "premium_annual";
+    if (p.includes("month") || p.includes("mensal") || p === "premium") return "premium_monthly";
+    return "free";
+  };
+
+  const resolveReferralLiveList = async (store: AffiliatesStore, affiliateId: string) => {
+    const rawRefs = store.referrals.filter((r) => String(r.affiliateId) === String(affiliateId));
+    if (rawRefs.length === 0) return [];
+
+    const companyIds = Array.from(new Set(rawRefs.map((r) => String(r.companyId)).filter(Boolean)));
+    const companyMap = new Map<string, any>();
+
+    try {
+      const hybridList = getHybridCompanies();
+      hybridList.forEach((h: any) => {
+        if (h?.id && companyIds.includes(String(h.id))) {
+          companyMap.set(String(h.id), h);
+        }
+      });
+    } catch {}
+
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY && companyIds.length > 0) {
+      try {
+        const { data: sbComps } = await supabase.from("companies").select("*").in("id", companyIds.slice(0, 150));
+        if (Array.isArray(sbComps)) {
+          sbComps.forEach((c: any) => {
+            if (c?.id) {
+              const prev = companyMap.get(String(c.id)) || {};
+              companyMap.set(String(c.id), { ...prev, ...c });
+            }
+          });
+        }
+      } catch {}
+    }
+
+    const nowMs = Date.now();
+    return rawRefs
+      .map((r) => {
+        const comp = companyMap.get(String(r.companyId));
+        const livePlanRaw = comp?.plan || r.plan || "free";
+        const livePlan = normalizePlanForAffiliate(livePlanRaw);
+        const liveExp = comp?.subscriptionExpiresAt ?? comp?.subscription_expires_at ?? r.subscriptionExpiresAt;
+        const isBlocked = Boolean(comp?.isBlocked ?? comp?.is_blocked ?? r.isBlocked ?? false);
+        const expMs = liveExp && !isNaN(new Date(liveExp).getTime()) ? new Date(liveExp).getTime() : 0;
+
+        let liveStatus: "free" | "active" | "cancelled" | "expired" | "blocked" = r.subscriptionStatus || "free";
+        if (isBlocked) {
+          liveStatus = "blocked";
+        } else if (livePlan !== "free") {
+          if (expMs > 0 && expMs <= nowMs) {
+            liveStatus = "expired";
+          } else {
+            liveStatus = "active";
+          }
+        } else if (r.subscriptionStatus === "cancelled" || r.subscriptionStatus === "expired") {
+          liveStatus = r.subscriptionStatus;
+        } else {
+          liveStatus = "free";
+        }
+
+        const effectivePlan = liveStatus === "expired" || liveStatus === "cancelled" ? "free" : livePlan;
+        const displayPurchaseAmount =
+          typeof r.lastPurchaseAmount === "number" && r.lastPurchaseAmount > 0
+            ? r.lastPurchaseAmount
+            : effectivePlan === "premium_annual"
+              ? 89.9
+              : effectivePlan === "premium_monthly"
+                ? 9.9
+                : 0;
+
+        return {
+          ...r,
+          companyName: comp?.name || r.companyName || "Utilizador",
+          companyEmail: comp?.email || r.companyEmail || "",
+          plan: effectivePlan,
+          subscriptionStatus: liveStatus,
+          subscriptionExpiresAt: liveExp || undefined,
+          lastPurchaseAmount: displayPurchaseAmount,
+          isBlocked
+        };
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  };
+
+  const computeAffiliateStatsFromReferrals = (referrals: any[]) => {
+    let freeSignups = 0;
+    let monthlySales = 0;
+    let annualSales = 0;
+    let activeSubscriptions = 0;
+    let cancelledOrExpired = 0;
+    let totalRevenue = 0;
+
+    referrals.forEach((r) => {
+      const p = normalizePlanForAffiliate(r.lastPurchasePlan || r.plan);
+      if (r.subscriptionStatus === "active") {
+        activeSubscriptions++;
+        if (p === "premium_annual") annualSales++;
+        else if (p === "premium_monthly") monthlySales++;
+      } else if (r.subscriptionStatus === "cancelled" || r.subscriptionStatus === "expired") {
+        cancelledOrExpired++;
+        if (r.lastPurchasePlan) {
+          const lp = normalizePlanForAffiliate(r.lastPurchasePlan);
+          if (lp === "premium_annual") annualSales++;
+          else if (lp === "premium_monthly") monthlySales++;
+        }
+      } else {
+        freeSignups++;
+      }
+      if (typeof r.lastPurchaseAmount === "number" && r.lastPurchaseAmount > 0) {
+        totalRevenue += r.lastPurchaseAmount;
+      }
+    });
+
+    return {
+      totalSignups: referrals.length,
+      freeSignups,
+      monthlySales,
+      annualSales,
+      activeSubscriptions,
+      cancelledOrExpired,
+      totalRevenue: Math.round(totalRevenue * 100) / 100
+    };
+  };
+
+  const triggerAffiliatePushNotification = async (params: {
+    store: AffiliatesStore;
+    affiliate: AffiliateRecord;
+    companyName: string;
+    eventKind: "signup_free" | "sale_monthly" | "sale_annual";
+    eventUniqueId: string;
+  }) => {
+    const { store, affiliate, companyName, eventKind, eventUniqueId } = params;
+    if (!dispatchPushBroadcastRef || !affiliate?.id) return;
+    const pushKey = `${eventKind}:${affiliate.id}:${eventUniqueId}`;
+    if (store.sentPushKeys.includes(pushKey)) return;
+
+    store.sentPushKeys.push(pushKey);
+    await saveAffiliatesStore(store);
+
+    const safeCompany = (companyName || "Novo Utilizador").trim();
+    let title = "";
+    let body = "";
+    if (eventKind === "signup_free") {
+      title = "🎉 Novo Cadastro pelo Seu Código!";
+      body = `O utilizador ${safeCompany} fez o cadastro através do seu código/QR Code no Plano Grátis. Continue o excelente trabalho!`;
+    } else if (eventKind === "sale_monthly") {
+      title = "🏆 Parabéns pela Venda no Plano Mensal!";
+      body = `Muitos parabéns pelo seu esforço e dedicação! O utilizador ${safeCompany} realizou uma assinatura do Plano Premium Mensal através da sua indicação!`;
+    } else {
+      title = "🏆 Parabéns pela Venda no Plano Anual!";
+      body = `Muitos parabéns pelo seu excelente esforço e conquista! O utilizador ${safeCompany} realizou uma assinatura do Plano Premium Anual através da sua indicação!`;
+    }
+
+    const affTargetId = `affiliate_${affiliate.id}`;
+    try {
+      await dispatchPushBroadcastRef(title, body, affTargetId, {
+        companyId: affTargetId,
+        affiliateId: affiliate.id,
+        email: affiliate.email,
+        phone: affiliate.phone || "",
+        type: `affiliate_${eventKind}`,
+        sourceLang: "pt",
+        url: "/?view=affiliate",
+        tag: `aff-${eventKind}-${eventUniqueId}`
+      });
+    } catch (err) {
+      console.warn(`[Affiliate Push Error] (${pushKey})`, err);
+    }
+  };
+
+  const updateAffiliateReferralsOnCompanyChange = async (params: {
+    companyId: string;
+    companyName?: string;
+    companyEmail?: string;
+    plan?: string;
+    subscriptionStatus?: "free" | "active" | "cancelled" | "expired" | "blocked";
+    lastPurchasePlan?: string;
+    lastPurchaseAmount?: number;
+    subscriptionExpiresAt?: string;
+    eventUniqueId?: string;
+    triggerSalePush?: boolean;
+  }) => {
+    const cleanCompanyId = String(params.companyId || "").trim();
+    if (!cleanCompanyId) return;
+
+    const store = await loadAffiliatesStore(true);
+    let refIdx = store.referrals.findIndex((r) => String(r.companyId) === cleanCompanyId);
+
+    // Se ainda não existe referral no registry mas a empresa tem referredByCode / referredByAffiliateId
+    if (refIdx === -1) {
+      let refCode = "";
+      let refAffId = "";
+      let compName = params.companyName || "";
+      let compEmail = params.companyEmail || "";
+
+      const hybridMatch = getHybridCompanies().find((c) => String(c.id) === cleanCompanyId);
+      if (hybridMatch) {
+        refCode = String(hybridMatch.referredByCode || "").trim().toUpperCase();
+        refAffId = String(hybridMatch.referredByAffiliateId || "").trim();
+        compName = compName || hybridMatch.name || "";
+        compEmail = compEmail || hybridMatch.email || "";
+      }
+
+      if (!refCode && !refAffId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        try {
+          const { data: sbComp } = await supabase.from("companies").select("*").eq("id", cleanCompanyId).maybeSingle();
+          if (sbComp) {
+            refCode = String(sbComp.referred_by_code || sbComp.referredByCode || "").trim().toUpperCase();
+            refAffId = String(sbComp.referred_by_affiliate_id || sbComp.referredByAffiliateId || "").trim();
+            compName = compName || sbComp.name || "";
+            compEmail = compEmail || sbComp.email || "";
+          }
+        } catch {}
+      }
+
+      const matchedAffiliate = store.affiliates.find(
+        (a) =>
+          (refAffId && String(a.id) === refAffId) ||
+          (refCode && String(a.code).toUpperCase() === refCode)
+      );
+
+      if (matchedAffiliate) {
+        const nowIso = new Date().toISOString();
+        const newRef: AffiliateReferralRecord = {
+          id: `REF-${Math.random().toString(36).substring(2, 9).toUpperCase()}`,
+          affiliateId: matchedAffiliate.id,
+          affiliateCode: matchedAffiliate.code,
+          companyId: cleanCompanyId,
+          companyName: compName || "Utilizador",
+          companyEmail: compEmail,
+          plan: params.plan || "free",
+          subscriptionStatus: params.subscriptionStatus || "free",
+          createdAt: nowIso,
+          updatedAt: nowIso
+        };
+        store.referrals.push(newRef);
+        refIdx = store.referrals.length - 1;
+      }
+    }
+
+    if (refIdx === -1) return;
+
+    const existingRef = store.referrals[refIdx];
+    const affiliate = store.affiliates.find((a) => String(a.id) === String(existingRef.affiliateId));
+    const normPlan = params.plan ? normalizePlanForAffiliate(params.plan) : normalizePlanForAffiliate(existingRef.plan);
+    const nowIso = new Date().toISOString();
+
+    const updatedRef: AffiliateReferralRecord = {
+      ...existingRef,
+      ...(params.companyName ? { companyName: params.companyName } : {}),
+      ...(params.companyEmail ? { companyEmail: params.companyEmail } : {}),
+      plan: params.plan ? normPlan : existingRef.plan,
+      subscriptionStatus: params.subscriptionStatus || existingRef.subscriptionStatus,
+      ...(params.lastPurchasePlan ? { lastPurchasePlan: normalizePlanForAffiliate(params.lastPurchasePlan) } : {}),
+      ...(typeof params.lastPurchaseAmount === "number" ? { lastPurchaseAmount: params.lastPurchaseAmount } : {}),
+      ...(params.subscriptionExpiresAt !== undefined ? { subscriptionExpiresAt: params.subscriptionExpiresAt } : {}),
+      updatedAt: nowIso
+    };
+    store.referrals[refIdx] = updatedRef;
+    await saveAffiliatesStore(store);
+
+    if (affiliate && params.triggerSalePush && (normPlan === "premium_monthly" || normPlan === "premium_annual")) {
+      const eventKind = normPlan === "premium_annual" ? "sale_annual" : "sale_monthly";
+      await triggerAffiliatePushNotification({
+        store,
+        affiliate,
+        companyName: updatedRef.companyName || params.companyName || "Utilizador",
+        eventKind,
+        eventUniqueId: params.eventUniqueId || `${cleanCompanyId}:${normPlan}:${nowIso.slice(0, 16)}`
+      });
+    }
+  };
+
   app.post(
     "/api/webhook",
     express.raw({ type: "application/json" }),
@@ -1195,6 +1802,18 @@ async function startServer() {
                   { companyId, type: "sale_confirmed", sourceLang: "pt", url: "/?view=master", tag: `sale-confirmed-${session.id}` }
                 ).catch(() => {});
               }
+
+              void updateAffiliateReferralsOnCompanyChange({
+                companyId,
+                companyName,
+                plan: planType,
+                subscriptionStatus: "active",
+                lastPurchasePlan: planType,
+                lastPurchaseAmount: amountTotal,
+                subscriptionExpiresAt: expiryDate.toISOString(),
+                eventUniqueId: `stripe_${session.id}`,
+                triggerSalePush: true
+              }).catch(() => {});
             } catch (txErr) {
               console.error("Error recording transaction in webhook:", txErr);
             }
@@ -1242,6 +1861,21 @@ async function startServer() {
                   { companyId, type: "sale_renewed", sourceLang: "pt", url: "/?view=master", tag: `sale-renewed-${invoice.id}` }
                 ).catch(() => {});
               }
+              if (!error) {
+                const paidAmount = typeof invoice.amount_paid === "number" && invoice.amount_paid > 0
+                  ? invoice.amount_paid / 100
+                  : (isAnn ? 89.9 : 9.9);
+                void updateAffiliateReferralsOnCompanyChange({
+                  companyId,
+                  plan: planType,
+                  subscriptionStatus: "active",
+                  lastPurchasePlan: planType,
+                  lastPurchaseAmount: paidAmount,
+                  subscriptionExpiresAt: expiryDate,
+                  eventUniqueId: `inv_${invoice.id}`,
+                  triggerSalePush: invoice.billing_reason !== "subscription_cycle"
+                }).catch(() => {});
+              }
             }
           }
           break;
@@ -1270,6 +1904,14 @@ async function startServer() {
                 expMs,
                 plan: String(row.plan || "")
               });
+              void updateAffiliateReferralsOnCompanyChange({
+                companyId: String(row.id),
+                plan: "free",
+                subscriptionStatus: "cancelled",
+                subscriptionExpiresAt: "",
+                eventUniqueId: `cancel_${subscription.id}_${row.id}`,
+                triggerSalePush: false
+              }).catch(() => {});
             }
           }
           break;
@@ -1497,14 +2139,15 @@ async function startServer() {
   };
 
   interface AuthTokenPayload {
-    role: "master" | "user";
+    role: "master" | "user" | "affiliate";
     email?: string;
     companyId?: string;
+    affiliateId?: string;
     iat: number;
     exp: number;
   }
 
-  const createAuthToken = (claims: { role: "master" | "user"; email?: string; companyId?: string }): string => {
+  const createAuthToken = (claims: { role: "master" | "user" | "affiliate"; email?: string; companyId?: string; affiliateId?: string }): string => {
     const now = Date.now();
     const payload: AuthTokenPayload = {
       ...claims,
@@ -1531,7 +2174,7 @@ async function startServer() {
       if (!payload || typeof payload.exp !== "number" || payload.exp <= Date.now()) {
         return null;
       }
-      if (payload.role !== "master" && payload.role !== "user") {
+      if (payload.role !== "master" && payload.role !== "user" && payload.role !== "affiliate") {
         return null;
       }
       return payload;
@@ -1879,6 +2522,79 @@ async function startServer() {
       return res.json({ success: true, companies, count: companies.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Consulta autoritativa de status (isBlocked/plano) para evitar bloqueio preso no cache local
+  app.get("/api/hybrid/company-status/:id", async (req, res) => {
+    try {
+      const targetId = String(req.params.id || "").trim();
+      if (!targetId) return res.status(400).json({ success: false, error: "Missing company ID" });
+
+      let sbRow: any = null;
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        const { data } = await supabase.from("companies").select("id, isBlocked, plan, subscriptionExpiresAt, email, lastLocale").eq("id", targetId).maybeSingle();
+        if (data) sbRow = data;
+      }
+
+      const hybridRow = getHybridCompanies().find((c) => String(c.id) === targetId);
+      const sourceRow = sbRow || hybridRow;
+      if (!sourceRow) {
+        return res.json({ success: true, found: false });
+      }
+
+      return res.json({
+        success: true,
+        found: true,
+        id: String(sourceRow.id),
+        isBlocked: Boolean(sbRow ? (sbRow.isBlocked ?? sbRow.is_blocked) : (hybridRow?.isBlocked ?? hybridRow?.is_blocked ?? false)),
+        plan: sourceRow.plan || "free",
+        subscriptionExpiresAt: sourceRow.subscriptionExpiresAt || sourceRow.subscription_expires_at || null
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // Toggle atômico de suspensão/reativação no Supabase + servidor híbrido
+  app.post("/api/master/toggle-block", requireMasterAuth, async (req, res) => {
+    try {
+      const companyId = String(req.body?.companyId || "").trim();
+      const willBlock = Boolean(req.body?.isBlocked);
+      if (!companyId) {
+        return res.status(400).json({ success: false, error: "companyId obrigatório" });
+      }
+
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        const { error: e1 } = await supabase.from("companies").update({ isBlocked: willBlock }).eq("id", companyId);
+        if (e1) {
+          await supabase.from("companies").update({ is_blocked: willBlock }).eq("id", companyId).then(() => {}, () => {});
+        }
+      }
+
+      const companies = getHybridCompanies();
+      const idx = companies.findIndex((c) => String(c.id) === companyId);
+      let currentPlan = "free";
+      if (idx > -1) {
+        currentPlan = String(companies[idx].plan || "free");
+        companies[idx] = {
+          ...companies[idx],
+          isBlocked: willBlock,
+          updatedAt: new Date().toISOString()
+        };
+        saveHybridCompanies(companies);
+      }
+
+      void updateAffiliateReferralsOnCompanyChange({
+        companyId,
+        subscriptionStatus: willBlock
+          ? "blocked"
+          : (normalizePlanForAffiliate(currentPlan) === "free" ? "free" : "active")
+      });
+
+      return res.json({ success: true, companyId, isBlocked: willBlock });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
     }
   });
 
@@ -2437,6 +3153,7 @@ async function startServer() {
     // Preservar dados da conta já registada (incluindo Master no próprio aparelho) quando chegar um ping anónimo 'guest',
     // exceto quando for explicitamente solicitado logout do Master (`resetMaster: true`) ou login noutra conta.
     const isGuestIncoming = !companyId || companyId === 'guest';
+    const isAffiliateIncoming = String(role || '').toLowerCase() === 'affiliate' || String(companyId || '').toLowerCase().startsWith('affiliate_');
     const isMasterIncoming = String(companyId || '').toLowerCase() === 'master' || String(role || '').toLowerCase() === 'master';
     const oldCompId = oldSub?.companyId ? String(oldSub.companyId) : '';
     const sameIdentity = !oldCompId || oldCompId === 'guest' || oldCompId.toLowerCase() === String(companyId || '').toLowerCase();
@@ -2444,17 +3161,20 @@ async function startServer() {
 
     const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
     const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (preserveOld && oldCompId && oldCompId !== 'guest' ? oldCompId : (companyId || "guest"));
-    const isFinalMaster = String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming;
+    const isFinalAffiliate = isAffiliateIncoming || String(finalCompanyId).toLowerCase().startsWith('affiliate_');
+    const isFinalMaster = !isFinalAffiliate && (String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming);
     const rawCandidatePlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
-    const finalPlan = isFinalMaster ? 'master' : (String(rawCandidatePlan).toLowerCase() === 'master' ? 'free' : rawCandidatePlan);
+    const finalPlan = isFinalMaster ? 'master' : (isFinalAffiliate ? 'affiliate' : (String(rawCandidatePlan).toLowerCase() === 'master' ? 'free' : rawCandidatePlan));
     const finalPhone = isFinalMaster ? "" : (phone || (preserveOld ? oldSub?.phone : "") || "");
     const finalRole = isFinalMaster
       ? 'master'
-      : ((role && role !== 'guest' && String(role).toLowerCase() !== 'master')
-          ? role
-          : (preserveOld && oldSub?.role && oldSub.role !== 'guest' && String(oldSub.role).toLowerCase() !== 'master'
-              ? oldSub.role
-              : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : 'user')));
+      : isFinalAffiliate
+        ? 'affiliate'
+        : ((role && role !== 'guest' && String(role).toLowerCase() !== 'master')
+            ? role
+            : (preserveOld && oldSub?.role && oldSub.role !== 'guest' && String(oldSub.role).toLowerCase() !== 'master'
+                ? oldSub.role
+                : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : 'user')));
     const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
     const incomingLocale = typeof locale === 'string' ? locale.trim() : '';
     const incomingIsPt = incomingLocale.toLowerCase().startsWith('pt');
@@ -2608,6 +3328,7 @@ async function startServer() {
     // Preservar dados da conta já registada (incluindo Master no próprio aparelho) quando chegar um ping anónimo 'guest',
     // exceto quando for explicitamente solicitado logout do Master (`resetMaster: true`) ou login noutra conta.
     const isGuestIncoming = !companyId || companyId === 'guest';
+    const isAffiliateIncoming = String(role || '').toLowerCase() === 'affiliate' || String(companyId || '').toLowerCase().startsWith('affiliate_');
     const isMasterIncoming = String(companyId || '').toLowerCase() === 'master' || String(role || '').toLowerCase() === 'master';
     const oldCompId = oldSub?.companyId ? String(oldSub.companyId) : '';
     const sameIdentity = !oldCompId || oldCompId === 'guest' || oldCompId.toLowerCase() === String(companyId || '').toLowerCase();
@@ -2615,17 +3336,20 @@ async function startServer() {
 
     const finalEmail = email || (preserveOld ? oldSub?.email : "") || "";
     const finalCompanyId = (companyId && companyId !== 'guest') ? companyId : (preserveOld && oldCompId && oldCompId !== 'guest' ? oldCompId : (companyId || "guest"));
-    const isFinalMaster = String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming;
+    const isFinalAffiliate = isAffiliateIncoming || String(finalCompanyId).toLowerCase().startsWith('affiliate_');
+    const isFinalMaster = !isFinalAffiliate && (String(finalCompanyId).toLowerCase() === 'master' || isMasterIncoming);
     const rawCandidatePlan = (plan && plan !== 'free') ? plan : (preserveOld && oldSub?.plan && oldSub.plan !== 'free' ? oldSub.plan : (plan || "free"));
-    const finalPlan = isFinalMaster ? 'master' : (String(rawCandidatePlan).toLowerCase() === 'master' ? 'free' : rawCandidatePlan);
+    const finalPlan = isFinalMaster ? 'master' : (isFinalAffiliate ? 'affiliate' : (String(rawCandidatePlan).toLowerCase() === 'master' ? 'free' : rawCandidatePlan));
     const finalPhone = isFinalMaster ? "" : (phone || (preserveOld ? oldSub?.phone : "") || "");
     const finalRole = isFinalMaster
       ? 'master'
-      : ((role && role !== 'guest' && String(role).toLowerCase() !== 'master')
-          ? role
-          : (preserveOld && oldSub?.role && oldSub.role !== 'guest' && String(oldSub.role).toLowerCase() !== 'master'
-              ? oldSub.role
-              : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : 'user')));
+      : isFinalAffiliate
+        ? 'affiliate'
+        : ((role && role !== 'guest' && String(role).toLowerCase() !== 'master')
+            ? role
+            : (preserveOld && oldSub?.role && oldSub.role !== 'guest' && String(oldSub.role).toLowerCase() !== 'master'
+                ? oldSub.role
+                : (finalPhone && !finalCompanyId.startsWith('comp_') ? 'client' : 'user')));
     const finalName = name || companyName || (preserveOld ? oldSub?.name : "") || "";
     const incomingLocale = typeof locale === 'string' ? locale.trim() : '';
     const incomingIsPt = incomingLocale.toLowerCase().startsWith('pt');
@@ -3036,22 +3760,22 @@ async function startServer() {
         return true;
       }
       if (targetLower === 'free') {
-        return !isMasterSub(sub) && role !== 'client' && (plan === 'free' || cId === 'guest' || !plan);
+        return !isMasterSub(sub) && role !== 'client' && role !== 'affiliate' && (plan === 'free' || cId === 'guest' || !plan);
       }
       if (targetLower === 'all_premium') {
-        return !isMasterSub(sub) && role !== 'client' && plan !== 'free' && plan !== 'guest';
+        return !isMasterSub(sub) && role !== 'client' && role !== 'affiliate' && plan !== 'free' && plan !== 'guest';
       }
       if (targetLower === 'premium_monthly') {
-        return plan === 'premium_monthly';
+        return role !== 'affiliate' && plan === 'premium_monthly';
       }
       if (targetLower === 'premium_annual') {
-        return plan === 'premium_annual';
+        return role !== 'affiliate' && plan === 'premium_annual';
       }
       if (targetLower === 'client' || targetLower === 'clients') {
-        return role === 'client' || (phone.length > 0 && !isMasterSub(sub) && !cId.startsWith('comp_')) || cId.startsWith('client');
+        return role !== 'affiliate' && (role === 'client' || (phone.length > 0 && !isMasterSub(sub) && !cId.startsWith('comp_') && !cId.startsWith('affiliate_')) || cId.startsWith('client'));
       }
       if (targetLower === 'users' || targetLower === 'companies') {
-        return !isMasterSub(sub) && role !== 'client';
+        return !isMasterSub(sub) && role !== 'client' && role !== 'affiliate';
       }
 
       // Alvo específico (utilizador/empresa ou cliente): correspondência EXATA por ID, email ou telefone
@@ -3501,6 +4225,15 @@ async function startServer() {
             expMs,
             plan: rawPlan
           });
+          void updateAffiliateReferralsOnCompanyChange({
+            companyId,
+            companyEmail,
+            plan: "free",
+            subscriptionStatus: "expired",
+            subscriptionExpiresAt: "",
+            eventUniqueId: `exp_${companyId}_${expMs}`,
+            triggerSalePush: false
+          }).catch(() => {});
         } else {
           // Aviso antes de expirar (funciona tanto para planos normais quanto para testes rápidos de 2 minutos)
           const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -4349,6 +5082,425 @@ async function startServer() {
     } catch (error: any) {
       console.error("Subscription Creation Error:", error);
       res.status(500).json({ error: error.message });
+    }
+  });
+
+  // =========================================================================
+  // ENDPOINTS DO PROGRAMA DE AFILIADOS (Pessoa Física & Lojas)
+  // =========================================================================
+
+  app.post("/api/affiliates/register", requireMasterAuth, async (req, res) => {
+    try {
+      const type = req.body?.type === "store" ? "store" : "individual";
+      const name = String(req.body?.name || "").trim();
+      const storeName = String(req.body?.storeName || "").trim();
+      const email = String(req.body?.email || "").toLowerCase().trim();
+      const password = String(req.body?.password || "");
+      const phone = String(req.body?.phone || "").trim();
+      const document = String(req.body?.document || "").trim();
+      const locale = String(req.body?.locale || "pt-PT").trim() || "pt-PT";
+
+      if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.trim().length < 4) {
+        return res.status(400).json({ success: false, error: "Nome, e-mail válido e senha (mín. 4 caracteres) são obrigatórios." });
+      }
+      if (type === "store" && !storeName && !name) {
+        return res.status(400).json({ success: false, error: "Nome da loja é obrigatório." });
+      }
+
+      const store = await loadAffiliatesStore(true);
+      const duplicate = store.affiliates.find((a) => String(a.email).toLowerCase().trim() === email);
+      if (duplicate) {
+        return res.status(409).json({ success: false, error: "Este e-mail já está registado como afiliado." });
+      }
+
+      const existingCodes = new Set(store.affiliates.map((a) => String(a.code).toUpperCase().trim()));
+      const displayBasis = type === "store" ? (storeName || name) : name;
+      const code = generateUniqueAffiliateCode(displayBasis, type, existingCodes);
+      const nowIso = new Date().toISOString();
+      const affId = `AFF-${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
+
+      const newAffiliate: AffiliateRecord = {
+        id: affId,
+        type,
+        name,
+        ...(type === "store" ? { storeName: storeName || name } : {}),
+        email,
+        passwordHash: hashMasterPassword(password.trim()),
+        phone,
+        document,
+        code,
+        locale,
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+
+      store.affiliates.push(newAffiliate);
+      await saveAffiliatesStore(store);
+
+      const initialStats = computeAffiliateStatsFromReferrals([]);
+      return res.json({
+        success: true,
+        affiliate: {
+          ...sanitizeAffiliatePublic(newAffiliate),
+          referrals: [],
+          stats: initialStats
+        },
+        referrals: [],
+        stats: initialStats
+      });
+    } catch (err: any) {
+      console.error("[Affiliates Register Error]", err);
+      return res.status(500).json({ success: false, error: err.message || "Erro ao registar afiliado." });
+    }
+  });
+
+  app.post("/api/affiliates/login", async (req, res) => {
+    try {
+      const email = String(req.body?.email || "").toLowerCase().trim();
+      const password = String(req.body?.password || "");
+      if (!email || !password) {
+        return res.status(400).json({ success: false, error: "E-mail e senha são obrigatórios." });
+      }
+
+      const store = await loadAffiliatesStore(true);
+      const affIdx = store.affiliates.findIndex((a) => String(a.email).toLowerCase().trim() === email);
+      if (affIdx === -1) {
+        return res.status(401).json({ success: false, error: "Credenciais de afiliado inválidas." });
+      }
+
+      const aff = store.affiliates[affIdx];
+      const validPass =
+        verifyScryptHash(password, aff.passwordHash) ||
+        verifyScryptHash(password.trim(), aff.passwordHash);
+      if (!validPass) {
+        return res.status(401).json({ success: false, error: "Credenciais de afiliado inválidas." });
+      }
+      if (aff.active === false) {
+        return res.status(403).json({ success: false, error: "Conta de afiliado temporariamente inativa." });
+      }
+
+      const reqLocale = typeof req.body?.locale === "string" && req.body.locale.trim() ? req.body.locale.trim() : "";
+      if (reqLocale && reqLocale !== aff.locale) {
+        store.affiliates[affIdx] = { ...aff, locale: reqLocale, updatedAt: new Date().toISOString() };
+        await saveAffiliatesStore(store);
+      }
+
+      const referrals = await resolveReferralLiveList(store, aff.id);
+      const stats = computeAffiliateStatsFromReferrals(referrals);
+      const token = createAuthToken({ role: "affiliate", email: aff.email, affiliateId: aff.id, companyId: `affiliate_${aff.id}` });
+
+      return res.json({
+        success: true,
+        token,
+        affiliate: sanitizeAffiliatePublic(store.affiliates[affIdx]),
+        referrals,
+        stats
+      });
+    } catch (err: any) {
+      console.error("[Affiliates Login Error]", err);
+      return res.status(500).json({ success: false, error: err.message || "Erro ao iniciar sessão." });
+    }
+  });
+
+  app.get("/api/affiliates/validate-code/:code", async (req, res) => {
+    try {
+      const cleanCode = String(req.params.code || "").trim().toUpperCase();
+      if (!cleanCode) {
+        return res.json({ success: true, valid: false });
+      }
+      const store = await loadAffiliatesStore(true);
+      const found = store.affiliates.find((a) => String(a.code).toUpperCase().trim() === cleanCode && a.active !== false);
+      if (!found) {
+        return res.json({ success: true, valid: false });
+      }
+      return res.json({
+        success: true,
+        valid: true,
+        affiliateId: found.id,
+        code: found.code,
+        type: found.type,
+        displayName: found.type === "store" ? (found.storeName || found.name) : found.name
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.get("/api/affiliates/dashboard", async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const payload = token ? verifyAuthToken(token) : null;
+      if (!payload || (payload.role !== "affiliate" && payload.role !== "master")) {
+        return res.status(401).json({ success: false, error: "Autenticação necessária." });
+      }
+
+      const requestedId = String(req.query.affiliateId || "").trim();
+      const targetId = payload.role === "master" ? requestedId : String(payload.affiliateId || requestedId);
+      if (!targetId) {
+        return res.status(400).json({ success: false, error: "affiliateId obrigatório." });
+      }
+
+      const store = await loadAffiliatesStore(true);
+      const aff = store.affiliates.find((a) => String(a.id) === targetId);
+      if (!aff) {
+        return res.status(404).json({ success: false, error: "Afiliado não encontrado." });
+      }
+
+      const referrals = await resolveReferralLiveList(store, aff.id);
+      const stats = computeAffiliateStatsFromReferrals(referrals);
+      return res.json({
+        success: true,
+        affiliate: sanitizeAffiliatePublic(aff),
+        referrals,
+        stats
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.patch("/api/affiliates/locale", async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const payload = token ? verifyAuthToken(token) : null;
+      if (!payload || (payload.role !== "affiliate" && payload.role !== "master")) {
+        return res.status(401).json({ success: false, error: "Autenticação necessária." });
+      }
+      const nextLocale = String(req.body?.locale || "").trim();
+      const targetId = payload.role === "master" ? String(req.body?.affiliateId || "").trim() : String(payload.affiliateId || "");
+      if (!nextLocale || !targetId) {
+        return res.status(400).json({ success: false, error: "Idioma e ID inválidos." });
+      }
+      const store = await loadAffiliatesStore(true);
+      const idx = store.affiliates.findIndex((a) => String(a.id) === targetId);
+      if (idx === -1) return res.status(404).json({ success: false, error: "Afiliado não encontrado." });
+
+      store.affiliates[idx] = { ...store.affiliates[idx], locale: nextLocale, updatedAt: new Date().toISOString() };
+      await saveAffiliatesStore(store);
+
+      return res.json({ success: true, locale: nextLocale });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post("/api/affiliates/track-signup", async (req, res) => {
+    try {
+      const referralCode = String(req.body?.referralCode || req.body?.code || "").trim().toUpperCase();
+      const companyId = String(req.body?.companyId || "").trim();
+      const companyName = String(req.body?.companyName || "Novo Utilizador").trim();
+      const companyEmail = String(req.body?.companyEmail || "").toLowerCase().trim();
+      const rawPlan = String(req.body?.plan || "free").trim();
+      const normPlan = normalizePlanForAffiliate(rawPlan);
+
+      if (!referralCode || !companyId) {
+        return res.status(400).json({ success: false, error: "referralCode e companyId são obrigatórios." });
+      }
+
+      const store = await loadAffiliatesStore(true);
+      const affiliate = store.affiliates.find((a) => String(a.code).toUpperCase().trim() === referralCode && a.active !== false);
+      if (!affiliate) {
+        return res.json({ success: true, linked: false, reason: "Affiliate code not found or inactive" });
+      }
+
+      const nowIso = new Date().toISOString();
+      const existingIdx = store.referrals.findIndex((r) => String(r.companyId) === companyId);
+      const refStatus: "free" | "active" = normPlan === "free" ? "free" : "active";
+      const purchaseAmount = normPlan === "premium_annual" ? 89.9 : (normPlan === "premium_monthly" ? 9.9 : 0);
+
+      const referralRec: AffiliateReferralRecord = existingIdx > -1
+        ? {
+            ...store.referrals[existingIdx],
+            companyName: companyName || store.referrals[existingIdx].companyName,
+            companyEmail: companyEmail || store.referrals[existingIdx].companyEmail,
+            plan: normPlan,
+            subscriptionStatus: refStatus,
+            ...(normPlan !== "free" ? { lastPurchasePlan: normPlan, lastPurchaseAmount: purchaseAmount } : {}),
+            updatedAt: nowIso
+          }
+        : {
+            id: `REF-${Math.random().toString(36).substring(2, 9).toUpperCase()}`,
+            affiliateId: affiliate.id,
+            affiliateCode: affiliate.code,
+            companyId,
+            companyName,
+            companyEmail,
+            plan: normPlan,
+            subscriptionStatus: refStatus,
+            ...(normPlan !== "free" ? { lastPurchasePlan: normPlan, lastPurchaseAmount: purchaseAmount } : {}),
+            createdAt: nowIso,
+            updatedAt: nowIso
+          };
+
+      if (existingIdx > -1) store.referrals[existingIdx] = referralRec;
+      else store.referrals.push(referralRec);
+
+      await saveAffiliatesStore(store);
+
+      // Salvar referência também no hybrid companies
+      const hybridList = getHybridCompanies();
+      const hIdx = hybridList.findIndex((c) => String(c.id) === companyId);
+      if (hIdx > -1) {
+        hybridList[hIdx] = {
+          ...hybridList[hIdx],
+          referredByAffiliateId: affiliate.id,
+          referredByCode: affiliate.code
+        };
+        saveHybridCompanies(hybridList);
+      }
+
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        supabase
+          .from("companies")
+          .update({ referred_by_affiliate_id: affiliate.id, referred_by_code: affiliate.code })
+          .eq("id", companyId)
+          .then(() => {}, () => {});
+      }
+
+      const eventKind =
+        normPlan === "premium_annual"
+          ? "sale_annual"
+          : normPlan === "premium_monthly"
+            ? "sale_monthly"
+            : "signup_free";
+
+      await triggerAffiliatePushNotification({
+        store,
+        affiliate,
+        companyName,
+        eventKind,
+        eventUniqueId: `signup_${companyId}`
+      });
+
+      return res.json({
+        success: true,
+        linked: true,
+        affiliateId: affiliate.id,
+        affiliateCode: affiliate.code,
+        referral: referralRec
+      });
+    } catch (err: any) {
+      console.error("[Affiliates Track Signup Error]", err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post("/api/affiliates/sync-referral-status", requireMasterAuth, async (req, res) => {
+    try {
+      const companyId = String(req.body?.companyId || "").trim();
+      const plan = String(req.body?.plan || "free").trim();
+      const subscriptionExpiresAt = req.body?.subscriptionExpiresAt ? String(req.body.subscriptionExpiresAt) : "";
+      const normPlan = normalizePlanForAffiliate(plan);
+      const status =
+        req.body?.subscriptionStatus ||
+        (normPlan === "free" ? "free" : "active");
+      const amount =
+        typeof req.body?.amount === "number"
+          ? req.body.amount
+          : normPlan === "premium_annual"
+            ? 89.9
+            : normPlan === "premium_monthly"
+              ? 9.9
+              : 0;
+
+      if (!companyId) {
+        return res.status(400).json({ success: false, error: "companyId obrigatório" });
+      }
+
+      await updateAffiliateReferralsOnCompanyChange({
+        companyId,
+        companyName: req.body?.companyName,
+        companyEmail: req.body?.companyEmail,
+        plan: normPlan,
+        subscriptionStatus: status,
+        ...(normPlan !== "free" ? { lastPurchasePlan: normPlan, lastPurchaseAmount: amount } : {}),
+        subscriptionExpiresAt,
+        eventUniqueId: `manual_${companyId}_${normPlan}_${Date.now().toString(36)}`,
+        triggerSalePush: Boolean(req.body?.triggerSalePush)
+      });
+
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.get("/api/master/affiliates", requireMasterAuth, async (req, res) => {
+    try {
+      const store = await loadAffiliatesStore(true);
+      const enriched = await Promise.all(
+        store.affiliates.map(async (aff) => {
+          const referrals = await resolveReferralLiveList(store, aff.id);
+          const stats = computeAffiliateStatsFromReferrals(referrals);
+          return {
+            ...sanitizeAffiliatePublic(aff),
+            referrals,
+            stats
+          };
+        })
+      );
+
+      enriched.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      return res.json({
+        success: true,
+        affiliates: enriched,
+        individuals: enriched.filter((a) => a.type === "individual"),
+        stores: enriched.filter((a) => a.type === "store")
+      });
+    } catch (err: any) {
+      console.error("[Master Affiliates Error]", err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.patch("/api/master/affiliates/:id", requireMasterAuth, async (req, res) => {
+    try {
+      const affId = String(req.params.id || "").trim();
+      const store = await loadAffiliatesStore(true);
+      const idx = store.affiliates.findIndex((a) => String(a.id) === affId);
+      if (idx === -1) return res.status(404).json({ success: false, error: "Afiliado não encontrado." });
+
+      const current = store.affiliates[idx];
+      store.affiliates[idx] = {
+        ...current,
+        ...(typeof req.body?.active === "boolean" ? { active: req.body.active } : {}),
+        ...(typeof req.body?.name === "string" && req.body.name.trim() ? { name: req.body.name.trim() } : {}),
+        ...(typeof req.body?.storeName === "string" ? { storeName: req.body.storeName.trim() } : {}),
+        ...(typeof req.body?.phone === "string" ? { phone: req.body.phone.trim() } : {}),
+        updatedAt: new Date().toISOString()
+      };
+      await saveAffiliatesStore(store);
+
+      return res.json({ success: true, affiliate: sanitizeAffiliatePublic(store.affiliates[idx]) });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.delete("/api/master/affiliates/:id", requireMasterAuth, async (req, res) => {
+    try {
+      const affId = String(req.params.id || "").trim();
+      const store = await loadAffiliatesStore(true);
+      const before = store.affiliates.length;
+      store.affiliates = store.affiliates.filter((a) => String(a.id) !== affId);
+      store.referrals = store.referrals.filter((r) => String(r.affiliateId) !== affId);
+      if (store.affiliates.length === before) {
+        return res.status(404).json({ success: false, error: "Afiliado não encontrado." });
+      }
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        try {
+          await supabase.from("affiliate_referrals").delete().eq("affiliate_id", affId);
+          await supabase.from("affiliates").delete().eq("id", affId);
+        } catch (e) {
+          console.warn("[Affiliates] Supabase delete warning:", e);
+        }
+      }
+      await saveAffiliatesStore(store);
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
     }
   });
 
