@@ -182,12 +182,14 @@ CREATE TABLE IF NOT EXISTS public.affiliates (
   active BOOLEAN DEFAULT true,
   commission_rate NUMERIC DEFAULT 20,
   payout_details TEXT,
+  payout_details_updated_at TEXT,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 
 ALTER TABLE IF EXISTS public.affiliates ADD COLUMN IF NOT EXISTS commission_rate NUMERIC DEFAULT 20;
 ALTER TABLE IF EXISTS public.affiliates ADD COLUMN IF NOT EXISTS payout_details TEXT;
+ALTER TABLE IF EXISTS public.affiliates ADD COLUMN IF NOT EXISTS payout_details_updated_at TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_affiliates_code ON public.affiliates(code);
 CREATE INDEX IF NOT EXISTS idx_affiliates_email ON public.affiliates(email);

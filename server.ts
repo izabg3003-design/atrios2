@@ -1423,7 +1423,7 @@ async function startServer() {
     };
   };
 
-  const mapAffiliateRecordToRow = (a: AffiliateRecord, includeExtended = true) => ({
+  const mapAffiliateRecordToRow = (a: AffiliateRecord, includeExtended = true, includePayoutUpdatedAt = false) => ({
     id: a.id,
     type: a.type === "store" ? "store" : "individual",
     name: a.name,
@@ -1437,7 +1437,8 @@ async function startServer() {
     active: a.active !== false,
     ...(includeExtended ? {
       commission_rate: normalizeCommissionRate(a.commissionRate, 20),
-      payout_details: a.payoutDetails || null
+      payout_details: a.payoutDetails || null,
+      ...(includePayoutUpdatedAt ? { payout_details_updated_at: a.payoutDetailsUpdatedAt || null } : {})
     } : {}),
     created_at: a.createdAt || new Date().toISOString(),
     updated_at: a.updatedAt || a.createdAt || new Date().toISOString()
@@ -1597,12 +1598,16 @@ async function startServer() {
 
       if (trimmed.affiliates.length > 0) {
         try {
-          const affRows = trimmed.affiliates.map((a) => mapAffiliateRecordToRow(a, true));
-          const { error: affErr } = await supabase.from("affiliates").upsert(affRows, { onConflict: "id" });
+          const fullRows = trimmed.affiliates.map((a) => mapAffiliateRecordToRow(a, true, true));
+          const { error: affErr } = await supabase.from("affiliates").upsert(fullRows, { onConflict: "id" });
           if (affErr) {
             if (/column|schema cache/i.test(affErr.message)) {
-              const basicRows = trimmed.affiliates.map((a) => mapAffiliateRecordToRow(a, false));
-              await supabase.from("affiliates").upsert(basicRows, { onConflict: "id" });
+              const extRows = trimmed.affiliates.map((a) => mapAffiliateRecordToRow(a, true, false));
+              const { error: extErr } = await supabase.from("affiliates").upsert(extRows, { onConflict: "id" });
+              if (extErr && /column|schema cache/i.test(extErr.message)) {
+                const basicRows = trimmed.affiliates.map((a) => mapAffiliateRecordToRow(a, false, false));
+                await supabase.from("affiliates").upsert(basicRows, { onConflict: "id" });
+              }
             } else {
               console.warn("[Affiliates] Supabase affiliates table sync warning:", affErr.message);
             }
