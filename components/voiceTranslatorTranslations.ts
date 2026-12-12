@@ -65,7 +65,6 @@ export interface VoiceTranslatorStrings {
   unlimitedBudgetsInvoicesLine: string;
   annualWorkersBold: string;
   annualWorkersSuffix: string;
-  annualGiftLine: string;
   upgradeUnlimitedCta: string;
   viewMyClientsBtn: (limit: number) => string;
   continueFreeBtn: string;
@@ -258,7 +257,6 @@ const ptPT: VoiceTranslatorStrings = {
   unlimitedBudgetsInvoicesLine: 'Orçamentos e Faturas Ilimitados',
   annualWorkersBold: '15 Colaboradores',
   annualWorkersSuffix: 'no Ponto',
-  annualGiftLine: 'Oferta de 3 T-Shirts + 3 Coletes',
   upgradeUnlimitedCta: 'Fazer Upgrade para Clientes Ilimitados',
   viewMyClientsBtn: (limit) => `Ver Meus ${limit} Clientes`,
   continueFreeBtn: 'Continuar no Gratuito',
@@ -513,7 +511,6 @@ const enUS: VoiceTranslatorStrings = {
   unlimitedBudgetsInvoicesLine: 'Unlimited Quotes & Invoices',
   annualWorkersBold: '15 Workers',
   annualWorkersSuffix: 'on Time Tracker',
-  annualGiftLine: 'Free 3 T-Shirts + 3 Safety Vests',
   upgradeUnlimitedCta: 'Upgrade for Unlimited Clients',
   viewMyClientsBtn: (limit) => `View My ${limit} Clients`,
   continueFreeBtn: 'Continue on Free Plan',
@@ -719,7 +716,6 @@ const esES: VoiceTranslatorStrings = {
   unlimitedBudgetsInvoicesLine: 'Presupuestos y Facturas Ilimitados',
   annualWorkersBold: '15 Trabajadores',
   annualWorkersSuffix: 'en Control Horario',
-  annualGiftLine: 'Regalo de 3 Camisetas + 3 Chalecos',
   upgradeUnlimitedCta: 'Mejorar a Clientes Ilimitados',
   viewMyClientsBtn: (limit) => `Ver Mis ${limit} Clientes`,
   continueFreeBtn: 'Continuar en Gratuito',
@@ -925,7 +921,6 @@ const frFR: VoiceTranslatorStrings = {
   unlimitedBudgetsInvoicesLine: 'Devis & Factures Illimités',
   annualWorkersBold: '15 Employés',
   annualWorkersSuffix: 'au Pointage',
-  annualGiftLine: '3 T-Shirts + 3 Gilets Offerts',
   upgradeUnlimitedCta: 'Passer aux Clients Illimités',
   viewMyClientsBtn: (limit) => `Voir Mes ${limit} Clients`,
   continueFreeBtn: 'Continuer en Gratuit',
@@ -1131,7 +1126,6 @@ const itIT: VoiceTranslatorStrings = {
   unlimitedBudgetsInvoicesLine: 'Preventivi e Fatture Illimitati',
   annualWorkersBold: '15 Collaboratori',
   annualWorkersSuffix: 'nelle Presenze',
-  annualGiftLine: 'In omaggio 3 T-Shirt + 3 Gilet',
   upgradeUnlimitedCta: 'Passa a Clienti Illimitati',
   viewMyClientsBtn: (limit) => `Vedi i Miei ${limit} Clienti`,
   continueFreeBtn: 'Continua Gratis',
@@ -1337,7 +1331,6 @@ const ruRU: VoiceTranslatorStrings = {
   unlimitedBudgetsInvoicesLine: 'Безлимитные сметы и счета',
   annualWorkersBold: '15 сотрудников',
   annualWorkersSuffix: 'в табеле',
-  annualGiftLine: 'Подарок: 3 футболки + 3 жилета',
   upgradeUnlimitedCta: 'Перейти на безлимит клиентов',
   viewMyClientsBtn: (limit) => `Мои ${limit} клиентов`,
   continueFreeBtn: 'Остаться на бесплатном',
@@ -1543,7 +1536,6 @@ const hiIN: VoiceTranslatorStrings = {
   unlimitedBudgetsInvoicesLine: 'असीमित कोटेशन और चालान',
   annualWorkersBold: '15 कर्मचारी',
   annualWorkersSuffix: 'टाइम ट्रैकर में',
-  annualGiftLine: 'मुफ़्त 3 टी-शर्ट + 3 सेफ़्टी वेस्ट',
   upgradeUnlimitedCta: 'असीमित ग्राहकों के लिए अपग्रेड करें',
   viewMyClientsBtn: (limit) => `मेरे ${limit} ग्राहक देखें`,
   continueFreeBtn: 'निःशुल्क जारी रखें',
@@ -1749,7 +1741,6 @@ const bnBD: VoiceTranslatorStrings = {
   unlimitedBudgetsInvoicesLine: 'আনলিমিটেড কোটেশন ও ইনভয়েস',
   annualWorkersBold: '১৫ জন কর্মী',
   annualWorkersSuffix: 'টাইম ট্র্যাকারে',
-  annualGiftLine: 'ফ্রি ৩টি টি-শার্ট + ৩টি সেফটি ভেস্ট',
   upgradeUnlimitedCta: 'আনলিমিটেড ক্লায়েন্টের জন্য আপগ্রেড করুন',
   viewMyClientsBtn: (limit) => `আমার ${limit} জন ক্লায়েন্ট দেখুন`,
   continueFreeBtn: 'ফ্রি প্ল্যানে চালিয়ে যান',

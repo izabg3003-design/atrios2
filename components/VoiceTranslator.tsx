@@ -35,8 +35,7 @@ import {
   Lock,
   Edit2,
   Plus,
-  TrendingUp,
-  Award
+  TrendingUp
 } from 'lucide-react';
 import { Locale } from '../translations';
 import { getVoiceTranslatorStrings, SupportedLangCode } from './voiceTranslatorTranslations';
@@ -980,10 +979,6 @@ export const VoiceTranslator: React.FC<VoiceTranslatorProps> = ({
                   <li className="flex items-center gap-1.5 text-emerald-400 font-bold">
                     <Check size={13} className="shrink-0" />
                     <span><strong>{vt.annualWorkersBold}</strong> {vt.annualWorkersSuffix}</span>
-                  </li>
-                  <li className="flex items-center gap-1.5 text-amber-300 font-semibold">
-                    <Award size={13} className="shrink-0 text-amber-400" />
-                    <span>{vt.annualGiftLine}</span>
                   </li>
                 </ul>
               </div>

@@ -398,6 +398,8 @@ export type AffiliateSubscriptionStatus = 'free' | 'active' | 'cancelled' | 'exp
 
 export type AffiliateCommissionStatus = 'none' | 'pending' | 'paid';
 
+export type AffiliateCommissionEligibility = 'none' | 'in_trial' | 'eligible' | 'forfeited' | 'paid';
+
 export interface Affiliate {
   id: string;
   type: AffiliateType;
@@ -426,8 +428,12 @@ export interface AffiliateReferral {
   subscriptionStatus: AffiliateSubscriptionStatus;
   lastPurchasePlan?: string;
   lastPurchaseAmount?: number;
+  lastPurchaseAt?: string;
+  cancelledDuringTrial?: boolean;
   commissionAmount?: number;
   commissionStatus?: AffiliateCommissionStatus;
+  commissionEligibility?: AffiliateCommissionEligibility;
+  commissionAvailableAt?: string;
   commissionPaidAt?: string;
   commissionNote?: string;
   subscriptionExpiresAt?: string;
@@ -446,6 +452,8 @@ export interface AffiliateStats {
   totalRevenue: number;
   totalCommissionEarned?: number;
   pendingCommission?: number;
+  inTrialCommission?: number;
+  eligibleCommission?: number;
   paidCommission?: number;
 }
 

@@ -101,6 +101,11 @@ export interface MasterStrings {
   clearChatTooltip: string;
   clearChatConfirm: string;
   unknownUser: string;
+  chatFilterAll: string;
+  chatFilterUsers: string;
+  chatFilterAffiliates: string;
+  chatAffiliateBadge: string;
+  chatOpenAffiliatePanel: string;
 
   // Store & Products
   pendingSuffix: string;
@@ -446,6 +451,44 @@ export interface MasterStrings {
   ibMobileBadge: string;
   ibDesktopBadge: string;
   ibMockupBadge: string;
+
+  // 3-Day Refund / Experimental Period Verification
+  refundBannerTitle: string;
+  refundBannerDesc: string;
+  refundFilterAll: string;
+  refundFilterEligible: string;
+  refundFilterExpired: string;
+  refundEligibleBadge: string;
+  refundExpiredBadge: string;
+  refundFreeBadge: string;
+  refundRemainingPrefix: string;
+  refundExpiredAgoPrefix: string;
+  refundDaysShort: string;
+  refundHoursShort: string;
+  refundPurchasePrefix: string;
+  refundChatEligibleBadge: string;
+  refundChatExpiredBadge: string;
+  refundCheckTooltip: string;
+  refundModalTitle: string;
+  refundVerdictEligibleTitle: string;
+  refundVerdictEligibleDesc: string;
+  refundVerdictExpiredTitle: string;
+  refundVerdictExpiredDesc: string;
+  refundVerdictFreeTitle: string;
+  refundVerdictFreeDesc: string;
+  refundPurchaseDateLabel: string;
+  refundDeadlineLabel: string;
+  refundTimeStatusLabel: string;
+  refundAmountLabel: string;
+  refundSourceLabel: string;
+  refundSourceStripe: string;
+  refundSourceCalculated: string;
+  refundSourceManual: string;
+  refundSourceAffiliateLog: string;
+  refundRecordManualBtn: string;
+  refundRecordManualConfirm: string;
+  refundRecordManualSuccess: string;
+  refundManualNoteEntry: string;
 }
 
 export const MASTER_PT_PT: MasterStrings = {
@@ -544,6 +587,11 @@ export const MASTER_PT_PT: MasterStrings = {
   clearChatTooltip: 'Limpar conversa',
   clearChatConfirm: 'Tem certeza que deseja apagar todas as mensagens desta conversa?',
   unknownUser: 'Desconhecido',
+  chatFilterAll: 'Todos',
+  chatFilterUsers: 'Utilizadores',
+  chatFilterAffiliates: 'Afiliados',
+  chatAffiliateBadge: 'Afiliado',
+  chatOpenAffiliatePanel: 'Ver Afiliado',
 
   pendingSuffix: 'Pendentes',
   refreshBtn: 'Atualizar',
@@ -880,7 +928,44 @@ export const MASTER_PT_PT: MasterStrings = {
   ibDeleteError: 'Erro ao excluir banner.',
   ibMobileBadge: 'Mobile',
   ibDesktopBadge: 'Computador (Desktop)',
-  ibMockupBadge: 'Mockup'
+  ibMockupBadge: 'Mockup',
+
+  refundBannerTitle: 'Regra de Estorno Manual (Período Experimental de 3 Dias)',
+  refundBannerDesc: 'Clientes que compram um plano pago (Anual/Mensal) têm até 3 dias corridos após a compra para cancelar e solicitar estorno manual. Passado o prazo de 3 dias, o cliente perde o direito ao estorno.',
+  refundFilterAll: 'Todos',
+  refundFilterEligible: 'Dentro de 3d (Direito a Estorno)',
+  refundFilterExpired: 'Passou de 3d (Sem Estorno)',
+  refundEligibleBadge: 'Tem Direito a Estorno (3d)',
+  refundExpiredBadge: 'Sem Estorno (> 3 dias)',
+  refundFreeBadge: 'Plano Grátis',
+  refundRemainingPrefix: 'Restam',
+  refundExpiredAgoPrefix: 'Compra há',
+  refundDaysShort: 'd',
+  refundHoursShort: 'h',
+  refundPurchasePrefix: 'Compra:',
+  refundChatEligibleBadge: 'Estorno 3d: TEM DIREITO',
+  refundChatExpiredBadge: 'Estorno 3d: EXPIRADO',
+  refundCheckTooltip: 'Verificar direito a estorno manual (3 dias)',
+  refundModalTitle: 'Verificação de Direito a Estorno Manual (3 Dias)',
+  refundVerdictEligibleTitle: 'TEM DIREITO A ESTORNO MANUAL',
+  refundVerdictEligibleDesc: 'Este cliente ainda está dentro do período experimental de 3 dias corridos após a compra. Caso solicite o cancelamento, tem direito ao estorno manual.',
+  refundVerdictExpiredTitle: 'NÃO TEM DIREITO A ESTORNO',
+  refundVerdictExpiredDesc: 'Já passaram mais de 3 dias corridos desde a data da compra. De acordo com o regulamento, o cliente não pode mais solicitar estorno.',
+  refundVerdictFreeTitle: 'CONTA GRÁTIS / SEM PAGAMENTO ATIVO',
+  refundVerdictFreeDesc: 'Esta conta encontra-se no Plano Grátis ou não possui pagamento registado para estorno.',
+  refundPurchaseDateLabel: 'Data & Hora da Compra',
+  refundDeadlineLabel: 'Prazo Limite (3 Dias)',
+  refundTimeStatusLabel: 'Situação do Prazo',
+  refundAmountLabel: 'Plano & Valor Registado',
+  refundSourceLabel: 'Origem da Compra',
+  refundSourceStripe: 'Pagamento Stripe Confirmado',
+  refundSourceCalculated: 'Estimado pela validade do plano',
+  refundSourceManual: 'Ativação Manual pelo Master',
+  refundSourceAffiliateLog: 'Registo de Compra (Afiliado)',
+  refundRecordManualBtn: 'Registar Estorno Manual & Reverter p/ Grátis',
+  refundRecordManualConfirm: 'Confirmar o estorno manual para "{name}"?\n\nA conta voltará para o Plano Grátis e eventual comissão de afiliado desta compra será automaticamente anulada.',
+  refundRecordManualSuccess: 'Estorno manual registado! A conta de "{name}" foi revertida para Grátis e eventual comissão foi anulada.',
+  refundManualNoteEntry: '[Estorno manual registado em {date}]'
 };
 
 export const MASTER_PT_BR: MasterStrings = {
@@ -901,6 +986,7 @@ export const MASTER_PT_BR: MasterStrings = {
   confirmBlockMsg: 'Tem certeza que deseja SUSPENDER a conta de "{name}"?\n\nO usuário ficará impedido de acessar a conta até ser reativado.',
   confirmReactivateMsg: 'Deseja REATIVAR a conta de "{name}"?',
   searchUserPlaceholder: 'Pesquisar usuário...',
+  chatFilterUsers: 'Usuários',
   noUsersFound: 'Nenhum usuário encontrado',
   usersBackBtn: 'Usuários',
   switchUserLabel: 'Trocar usuário',
@@ -931,7 +1017,15 @@ export const MASTER_PT_BR: MasterStrings = {
   ibMobileImgTitle: 'Imagem Vertical (Celular)',
   ibUploadMobilePrompt: 'Upload de Banner para Celular',
   ibMobileReady: '✓ Banner de celular pronto e sincronizado',
-  ibSaveSuccess: 'Banner salvo e sincronizado com sucesso!'
+  ibSaveSuccess: 'Banner salvo e sincronizado com sucesso!',
+  refundBannerDesc: 'Clientes que compram um plano pago (Anual/Mensal) têm até 3 dias corridos após a compra para cancelar e solicitar estorno manual. Passado o prazo de 3 dias, o cliente não tem mais direito a estorno.',
+  refundVerdictFreeDesc: 'Esta conta está no Plano Grátis ou não possui pagamento registrado para estorno.',
+  refundAmountLabel: 'Plano & Valor Registrado',
+  refundSourceAffiliateLog: 'Registro de Compra (Afiliado)',
+  refundRecordManualBtn: 'Registrar Estorno Manual & Reverter p/ Grátis',
+  refundRecordManualConfirm: 'Confirmar o estorno manual para "{name}"?\n\nA conta voltará para o Plano Grátis e eventual comissão de afiliado desta compra será automaticamente cancelada.',
+  refundRecordManualSuccess: 'Estorno manual registrado! A conta de "{name}" foi revertida para Grátis e eventual comissão foi cancelada.',
+  refundManualNoteEntry: '[Estorno manual registrado em {date}]'
 };
 
 export type MasterLocaleMap = Record<Locale, MasterStrings>;

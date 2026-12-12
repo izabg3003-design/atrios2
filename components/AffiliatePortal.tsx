@@ -33,12 +33,15 @@ import {
   Send,
   X,
   Headphones,
-  Loader2
+  Loader2,
+  ShieldCheck
 } from 'lucide-react';
 import { Affiliate, AffiliateReferral, AffiliateStats, AffiliateSubscriptionStatus, AffiliateType, SupportMessage } from '../types';
 import { Locale } from '../translations';
 import { LOCALE_OPTIONS } from './landingExtendedTranslations';
 import { getAffiliateStrings } from './affiliateTranslations';
+import { getAffiliateRegulationStrings } from './affiliateRegulationTranslations';
+import { AffiliateRegulationModal } from './AffiliateRegulationModal';
 import { generateQrCodeForUrl, getAppPublicOrigin } from '../services/qrcode';
 import { translateChatMessageCached, getCachedChatTranslation, normalizeChatLang } from '../services/gemini';
 import {
@@ -94,6 +97,7 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
   onBackToHome
 }) => {
   const at = useMemo(() => getAffiliateStrings(locale), [locale]);
+  const reg = useMemo(() => getAffiliateRegulationStrings(locale), [locale]);
   const sys = useMemo(() => getSystemStrings(locale), [locale]);
 
   const initialSession = useMemo(() => getStoredAffiliateSession(), []);
@@ -131,8 +135,9 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
   const [pushStatus, setPushStatus] = useState<DevicePushStatus | null>(null);
   const [isActivatingPush, setIsActivatingPush] = useState(false);
 
-  // Affiliate Support Chat State
+  // Affiliate Support Chat & Regulation State
   const [showChat, setShowChat] = useState(false);
+  const [showRegulationModal, setShowRegulationModal] = useState(false);
   const [chatMessages, setChatMessages] = useState<SupportMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [isSendingChat, setIsSendingChat] = useState(false);
@@ -637,6 +642,15 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
               </select>
             </div>
 
+            <button
+              type="button"
+              onClick={() => setShowRegulationModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-black transition-colors cursor-pointer"
+            >
+              <FileText size={14} className="text-amber-700" />
+              <span className="hidden sm:inline">{reg.regulationBtn}</span>
+            </button>
+
             {affiliate && (
               <>
                 <button
@@ -744,6 +758,28 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
 
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-xs leading-relaxed">
                   {at.masterOnlyRegisterNotice}
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 text-xs leading-relaxed text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <span>
+                    {reg.loginAcceptancePrefix}{' '}
+                    <button
+                      type="button"
+                      onClick={() => setShowRegulationModal(true)}
+                      className="font-black underline text-amber-900 hover:text-amber-700 cursor-pointer"
+                    >
+                      {reg.loginAcceptanceLink}
+                    </button>
+                    .
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowRegulationModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider shrink-0 cursor-pointer self-start sm:self-auto"
+                  >
+                    <FileText size={13} />
+                    <span>{reg.regulationBtn}</span>
+                  </button>
                 </div>
               </form>
             </div>
@@ -929,6 +965,39 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
               </div>
             </div>
 
+            {/* Experimental Period & Anti-Fraud Rule Banner */}
+            <div className="bg-white rounded-3xl border border-amber-200 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <ShieldCheck size={20} />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="text-xs sm:text-sm font-black text-slate-950 uppercase tracking-tight">
+                    {reg.payoutNoticeTitle}
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {reg.payoutNoticeDesc}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-bold">
+                    <span className="px-2.5 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                      {reg.inTrialStatLabel}: {Number(stats.inTrialCommission || 0).toFixed(2)} €
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                      {reg.eligibleStatLabel}: {Number(stats.eligibleCommission || 0).toFixed(2)} €
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRegulationModal(true)}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0b1329] hover:bg-[#15203f] text-white text-xs font-black uppercase tracking-wider shrink-0 cursor-pointer transition-colors"
+              >
+                <FileText size={14} className="text-amber-400" />
+                <span>{reg.viewFullRegulation}</span>
+              </button>
+            </div>
+
             {/* Code & QR Code Center */}
             <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-7 space-y-5 min-w-0">
@@ -1112,10 +1181,30 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
                                     </p>
                                   )}
                                 </div>
+                              ) : ref.commissionEligibility === 'forfeited' ? (
+                                <div className="space-y-0.5">
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold">
+                                    <XCircle size={12} />
+                                    0.00 € • {reg.commissionForfeitedBadge}
+                                  </span>
+                                  <p className="text-[10px] text-slate-400">{reg.forfeitedHint}</p>
+                                </div>
+                              ) : commStatus === 'pending' && ref.commissionEligibility === 'in_trial' ? (
+                                <div className="space-y-0.5">
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-black tabular-nums">
+                                    <Clock size={12} />
+                                    {commVal.toFixed(2)} € • {reg.commissionTrialHoldBadge}
+                                  </span>
+                                  {ref.commissionAvailableAt && (
+                                    <p className="text-[11px] text-amber-700 font-semibold">
+                                      {reg.availableAfterLabel} {new Date(ref.commissionAvailableAt).toLocaleDateString(locale)}
+                                    </p>
+                                  )}
+                                </div>
                               ) : commStatus === 'pending' ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-black tabular-nums">
-                                  <Clock size={12} />
-                                  {commVal.toFixed(2)} € • {at.commissionPendingBadge}
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-black tabular-nums">
+                                  <CheckCircle2 size={12} />
+                                  {commVal.toFixed(2)} € • {reg.commissionEligibleBadge}
                                 </span>
                               ) : (
                                 <span className="text-xs font-semibold text-slate-400">{at.commissionNoneBadge}</span>
@@ -1265,6 +1354,12 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
           )}
         </>
       )}
+
+      <AffiliateRegulationModal
+        open={showRegulationModal}
+        onClose={() => setShowRegulationModal(false)}
+        locale={locale}
+      />
     </div>
   );
 };

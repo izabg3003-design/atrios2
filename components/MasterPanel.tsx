@@ -136,6 +136,8 @@ import { MasterIntroBannersSettings } from './MasterIntroBannersSettings';
 import { MasterBackupManager } from './MasterBackupManager';
 import { MasterAppUpdateManager } from './MasterAppUpdateManager';
 import { getAffiliateStrings } from './affiliateTranslations';
+import { getAffiliateRegulationStrings } from './affiliateRegulationTranslations';
+import { AffiliateRegulationModal } from './AffiliateRegulationModal';
 import { getMasterStrings } from './masterTranslations';
 import { registerPushSubscription, triggerInAppPush, triggerPushNotificationSubmit } from '../services/pushService';
 import { getAuthHeaders, getAuthEmail } from '../services/authSession';
@@ -214,6 +216,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
   // Affiliates Management State
   const [affiliatesList, setAffiliatesList] = useState<AffiliateWithDashboard[]>([]);
+  const affiliatesListRef = useRef<AffiliateWithDashboard[]>([]);
+  affiliatesListRef.current = affiliatesList;
+  const [affiliateChatMessages, setAffiliateChatMessages] = useState<SupportMessage[]>([]);
+  const affiliateChatMessagesRef = useRef<SupportMessage[]>([]);
+  affiliateChatMessagesRef.current = affiliateChatMessages;
   const [affiliatesLoading, setAffiliatesLoading] = useState(false);
   const [affiliatesSearch, setAffiliatesSearch] = useState('');
   const [selectedAffiliateDetail, setSelectedAffiliateDetail] = useState<AffiliateWithDashboard | null>(null);
@@ -243,6 +250,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const [commissionPayNoteMap, setCommissionPayNoteMap] = useState<Record<string, string>>({});
   const [payingReferralId, setPayingReferralId] = useState<string | null>(null);
   const [payingAllCommissions, setPayingAllCommissions] = useState(false);
+  const [showAffRegulationModal, setShowAffRegulationModal] = useState(false);
   const [activeNotifications, setActiveNotifications] = useState<GlobalNotification[]>([]);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [targetAudience, setTargetAudience] = useState<AudienceType>('all');
@@ -323,7 +331,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const [productImage, setProductImage] = useState<string | null>(null);
   const [additionalProductImages, setAdditionalProductImages] = useState<string[]>([]);
   
-  const [lastMessageAlert, setLastMessageAlert] = useState<{name: string, content: string} | null>(null);
+  const [lastMessageAlert, setLastMessageAlert] = useState<{name: string, content: string, companyId?: string} | null>(null);
   const [lastUnlockAlert, setLastUnlockAlert] = useState<string | null>(null);
   
   const [pushPermission, setPushPermission] = useState<NotificationPermission>(
@@ -403,6 +411,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const [newMessage, setNewMessage] = useState('');
   const [isTranslating, setIsTranslating] = useState(false);
   const [chatUserSearch, setChatUserSearch] = useState('');
+  const [chatFilterType, setChatFilterType] = useState<'all' | 'users' | 'affiliates'>('all');
   const chatMessagesContainerRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -470,6 +479,9 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const [showNotesModal, setShowNotesModal] = useState<Company | null>(null);
   const [notesTextValue, setNotesTextValue] = useState('');
   const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [userRefundFilter, setUserRefundFilter] = useState<'all' | 'eligible' | 'expired'>('all');
+  const [refundCheckCompany, setRefundCheckCompany] = useState<Company | null>(null);
+  const [isRecordingManualRefund, setIsRecordingManualRefund] = useState(false);
   const [newPassValue, setNewPassValue] = useState('');
   const [newCouponCode, setNewCouponCode] = useState('');
   const [newCouponDiscount, setNewCouponDiscount] = useState(10);
@@ -481,6 +493,82 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const isAffiliateThreadId = (id?: string | null) => Boolean(id && String(id).startsWith('affiliate_'));
+  const getAffiliateIdFromThread = (id: string) => String(id).replace(/^affiliate_/, '');
+
+  const buildAffiliateThreadMessages = (
+    affId: string,
+    overrideAffMsgs?: SupportMessage[]
+  ): SupportMessage[] => {
+    const targetCompId = `affiliate_${affId}`;
+    const map = new Map<string, SupportMessage>();
+    const addList = (list: SupportMessage[]) => {
+      list.forEach((m: any) => {
+        if (!m?.id) return;
+        const mComp = String(m.companyId || '');
+        const mAff = String(m.affiliateId || '');
+        if (mComp !== targetCompId && mAff !== affId) return;
+        const normalized: SupportMessage = {
+          id: String(m.id),
+          companyId: targetCompId,
+          senderRole: m.senderRole === 'master' ? 'master' : 'user',
+          content: String(m.content || ''),
+          translatedContent: m.translatedContent ? String(m.translatedContent) : undefined,
+          timestamp: String(m.timestamp || new Date().toISOString()),
+          read: Boolean(m.read)
+        };
+        const prev = map.get(normalized.id);
+        if (!prev) {
+          map.set(normalized.id, normalized);
+        } else {
+          map.set(normalized.id, {
+            ...prev,
+            ...normalized,
+            read: Boolean(prev.read || normalized.read),
+            translatedContent: normalized.translatedContent || prev.translatedContent
+          });
+        }
+      });
+    };
+    addList(getMessages());
+    addList(overrideAffMsgs ?? affiliateChatMessagesRef.current);
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+    );
+  };
+
+  const loadAffiliateChats = async () => {
+    try {
+      const res = await fetch('/api/master/affiliates/chats', {
+        headers: getAuthHeaders(),
+        cache: 'no-store'
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.messages)) {
+        const normalized: SupportMessage[] = data.messages.map((m: any) => ({
+          id: String(m.id),
+          companyId: m.companyId ? String(m.companyId) : `affiliate_${m.affiliateId}`,
+          senderRole: m.senderRole === 'master' ? 'master' : 'user',
+          content: String(m.content || ''),
+          translatedContent: m.translatedContent ? String(m.translatedContent) : undefined,
+          timestamp: String(m.timestamp || new Date().toISOString()),
+          read: Boolean(m.read)
+        }));
+        setAffiliateChatMessages(normalized);
+        affiliateChatMessagesRef.current = normalized;
+
+        const currentSelected = selectedCompanyIdRef.current;
+        if (isAffiliateThreadId(currentSelected)) {
+          const affId = getAffiliateIdFromThread(currentSelected!);
+          setMessages(buildAffiliateThreadMessages(affId, normalized));
+        }
+      }
+    } catch (err) {
+      console.warn('Could not fetch master affiliate chats:', err);
+    }
   };
 
   const loadAffiliates = async (silent = false) => {
@@ -543,6 +631,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const loadData = async () => {
     setIsSyncing(true);
     void loadAffiliates(true);
+    void loadAffiliateChats();
     try {
       setActiveNotifications(getGlobalNotifications());
 
@@ -796,7 +885,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     const allMsgs = getMessages();
     const currentSelected = selectedCompanyIdRef.current;
     if (currentSelected) {
-      setMessages(allMsgs.filter(m => String(m.companyId) === String(currentSelected)));
+      if (isAffiliateThreadId(currentSelected)) {
+        setMessages(buildAffiliateThreadMessages(getAffiliateIdFromThread(currentSelected)));
+      } else {
+        setMessages(allMsgs.filter(m => String(m.companyId) === String(currentSelected)));
+      }
     } else {
       setMessages([]);
     }
@@ -853,14 +946,18 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     if (unreadCount > prevUnreadCount.current) {
        const last = unreadMessages[unreadMessages.length - 1];
        const sender = allCompanies.find(c => String(c.id) === String(last.companyId));
-       if (sender) {
+       const affSender = !sender && isAffiliateThreadId(last.companyId)
+         ? affiliatesListRef.current.find(a => String(a.id) === getAffiliateIdFromThread(String(last.companyId)))
+         : null;
+       const senderName = sender?.name || (affSender ? (affSender.type === 'store' ? (affSender.storeName || affSender.name) : affSender.name) : '');
+       if (senderName) {
          const displayLastText = (last.translatedContent && last.translatedContent !== last.content) ? last.translatedContent : last.content;
-         if (activeTab !== 'messages') setLastMessageAlert({ name: sender.name, content: displayLastText });
+         if (activeTab !== 'messages') setLastMessageAlert({ name: senderName, content: displayLastText, companyId: String(last.companyId) });
          const isPasswordReset = last.content?.includes("SOLICITAÇÃO DE RECUPERAÇÃO DE SENHA") || 
                                 last.content?.includes("RECUPERAÇÃO DE SENHA") || 
                                 last.content?.includes("RECUPERACAO DE SENHA") ||
                                 last.content?.includes("SOLICITACAO DE SENHA");
-         if (isPasswordReset) {
+         if (isPasswordReset && sender) {
            triggerPushNotificationSubmit(
              "Solicitação de Nova Senha 🔑",
              `O utilizador "${sender.name}" (${sender.email}) solicitou a recuperação/redefinição de senha da sua conta.`,
@@ -873,7 +970,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                ? last.translatedContent
                : await translateChatMessageCached(last.id, last.content, curLoc, 'auto').catch(() => displayLastText);
              triggerPushNotificationSubmit(
-               `Mensagem de ${sender.name} 💬`,
+               `Mensagem de ${senderName} 💬`,
                alertBody,
                { targetLocale: curLoc, sourceLang: 'pt' }
              );
@@ -1087,22 +1184,27 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               if (newMessage.senderRole === 'user' && payload.eventType === 'INSERT') {
                 const allCompanies = getStoredCompanies();
                 const sender = allCompanies.find(c => String(c.id) === String(newMessage.companyId));
+                const affSender = !sender && isAffiliateThreadId(newMessage.companyId)
+                  ? affiliatesListRef.current.find(a => String(a.id) === getAffiliateIdFromThread(String(newMessage.companyId)))
+                  : null;
                 const currentSelected = selectedCompanyIdRef.current;
                 const displayMsgText = (newMessage.translatedContent && newMessage.translatedContent !== newMessage.content)
                   ? newMessage.translatedContent
                   : newMessage.content;
-                if (sender && (activeTab !== 'messages' || String(currentSelected) !== String(newMessage.companyId))) {
-                  setLastMessageAlert({ name: sender.name, content: displayMsgText });
+                const resolvedSenderName = sender
+                  ? sender.name
+                  : (affSender ? (affSender.type === 'store' ? (affSender.storeName || affSender.name) : affSender.name) : 'Cliente');
+                if ((sender || affSender) && (activeTab !== 'messages' || String(currentSelected) !== String(newMessage.companyId))) {
+                  setLastMessageAlert({ name: resolvedSenderName, content: displayMsgText, companyId: String(newMessage.companyId) });
                 }
-                const senderName = sender ? sender.name : "Cliente";
                 const isPasswordReset = newMessage.content?.includes("SOLICITAÇÃO DE RECUPERAÇÃO DE SENHA") || 
                                        newMessage.content?.includes("RECUPERAÇÃO DE SENHA") || 
                                        newMessage.content?.includes("RECUPERACAO DE SENHA") ||
                                        newMessage.content?.includes("SOLICITACAO DE SENHA");
-                if (isPasswordReset) {
+                if (isPasswordReset && sender) {
                   triggerPushNotificationSubmit(
                     "Solicitação de Nova Senha 🔑",
-                    `O utilizador "${senderName}" (${sender ? sender.email : ''}) solicitou recuperação de senha.`,
+                    `O utilizador "${resolvedSenderName}" (${sender.email}) solicitou recuperação de senha.`,
                     { targetLocale: localeRef.current, sourceLang: 'pt' }
                   );
                 } else {
@@ -1112,7 +1214,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       ? newMessage.translatedContent
                       : await translateChatMessageCached(newMessage.id, newMessage.content, curLoc, 'auto').catch(() => displayMsgText);
                     triggerPushNotificationSubmit(
-                      `Mensagem de ${senderName} 💬`,
+                      `Mensagem de ${resolvedSenderName} 💬`,
                       alertBody,
                       { targetLocale: curLoc, sourceLang: 'pt' }
                     );
@@ -1133,11 +1235,28 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             }
           }
 
+          if (isAffiliateThreadId(newMessage.companyId)) {
+            setAffiliateChatMessages(prev => {
+              if (payload.eventType === 'DELETE') {
+                return prev.filter(m => String(m.id) !== String(newMessage.id));
+              }
+              const idx = prev.findIndex(m => String(m.id) === String(newMessage.id));
+              if (idx === -1) return [...prev, newMessage];
+              const next = [...prev];
+              next[idx] = { ...next[idx], ...newMessage };
+              return next;
+            });
+          }
+
           if (changed) {
             safeSetItem('atrios_messages', JSON.stringify(allMsgs));
             const currentSelected = selectedCompanyIdRef.current;
             if (currentSelected && String(currentSelected) === String(newMessage.companyId)) {
-              setMessages(allMsgs.filter(m => String(m.companyId) === String(currentSelected)));
+              if (isAffiliateThreadId(currentSelected)) {
+                setMessages(buildAffiliateThreadMessages(getAffiliateIdFromThread(currentSelected)));
+              } else {
+                setMessages(allMsgs.filter(m => String(m.companyId) === String(currentSelected)));
+              }
             } else {
               setCompanies(prev => [...prev]);
             }
@@ -1480,6 +1599,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     };
     window.addEventListener('atrios_client_requests_changed', handleCustomClientReqEvent);
 
+    // Sincronização leve de chats de afiliados quando o painel de mensagens ou afiliados está aberto
+    const affChatPollInterval = setInterval(() => {
+      if (activeTab === 'messages' || activeTab === 'affiliates') {
+        void loadAffiliateChats();
+      }
+    }, 10000);
+
     return () => {
       supabase.removeChannel(msgChannel);
       supabase.removeChannel(companyChannel);
@@ -1492,6 +1618,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
       globalPushChannelRef.current = null;
       clearInterval(budgetSyncInterval);
       clearInterval(expiryRealtimeCheckInterval);
+      clearInterval(affChatPollInterval);
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('atrios_client_requests_changed', handleCustomClientReqEvent);
     };
@@ -1603,10 +1730,41 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     return pendingRequestsCount + recentNewUsersCount;
   }, [pendingRequestsCount, recentNewUsersCount]);
 
+  const unreadAffiliateChatById = useMemo(() => {
+    const seenByAff = new Map<string, Set<string>>();
+    const counts: Record<string, number> = {};
+    const recordMsg = (m: any) => {
+      if (m.senderRole !== 'user' || m.read) return;
+      const cid = String(m.companyId || '');
+      const affId = m.affiliateId ? String(m.affiliateId) : (cid.startsWith('affiliate_') ? cid.replace(/^affiliate_/, '') : '');
+      if (!affId) return;
+      let set = seenByAff.get(affId);
+      if (!set) {
+        set = new Set<string>();
+        seenByAff.set(affId, set);
+      }
+      if (!set.has(String(m.id))) {
+        set.add(String(m.id));
+        counts[affId] = (counts[affId] || 0) + 1;
+      }
+    };
+    affiliateChatMessages.forEach(recordMsg);
+    getMessages().forEach(m => {
+      if (String(m.companyId || '').startsWith('affiliate_')) recordMsg(m);
+    });
+    return counts;
+  }, [affiliateChatMessages, messages]);
+
+  const unreadAffiliatesTotalCount = useMemo(
+    () => (Object.values(unreadAffiliateChatById) as number[]).reduce((sum: number, n: number) => sum + n, 0),
+    [unreadAffiliateChatById]
+  );
+
   const unreadMessagesTotalCount = useMemo(() => {
     const allMsgs = getMessages();
-    return allMsgs.filter(m => m.senderRole === 'user' && !m.read).length;
-  }, [companies, messages, storeOrders, customOrders]);
+    const regularUnread = allMsgs.filter(m => !String(m.companyId || '').startsWith('affiliate_') && m.senderRole === 'user' && !m.read).length;
+    return regularUnread + unreadAffiliatesTotalCount;
+  }, [companies, messages, storeOrders, customOrders, unreadAffiliatesTotalCount]);
 
   const pendingStoreOrdersCount = useMemo(() => {
     const pendingStore = storeOrders.filter(o => o.status === 'pending').length;
@@ -1702,6 +1860,50 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     const targetCompanyId = selectedCompanyId;
     setNewMessage('');
 
+    if (isAffiliateThreadId(targetCompanyId)) {
+      const affId = getAffiliateIdFromThread(targetCompanyId);
+      const tempId = `affmsg_tmp_${Date.now()}`;
+      const optimisticMsg: SupportMessage = {
+        id: tempId,
+        companyId: targetCompanyId,
+        senderRole: 'master',
+        content: messageText,
+        translatedContent: messageText,
+        timestamp: new Date().toISOString(),
+        read: false
+      };
+      setMessages(prev => [...prev, optimisticMsg]);
+      setAffiliateChatMessages(prev => [...prev, optimisticMsg]);
+      setIsTranslating(true);
+      try {
+        const res = await fetch(`/api/master/affiliates/${encodeURIComponent(affId)}/chat`, {
+          method: 'POST',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ content: messageText, locale })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success && data.message) {
+          const savedMsg: SupportMessage = {
+            id: String(data.message.id),
+            companyId: targetCompanyId,
+            senderRole: 'master',
+            content: String(data.message.content || messageText),
+            translatedContent: data.message.translatedContent ? String(data.message.translatedContent) : messageText,
+            timestamp: String(data.message.timestamp || optimisticMsg.timestamp),
+            read: Boolean(data.message.read)
+          };
+          setMessages(prev => prev.map(m => m.id === tempId ? savedMsg : m));
+          setAffiliateChatMessages(prev => prev.map(m => m.id === tempId ? savedMsg : m));
+          void loadAffiliateChats();
+        }
+      } catch (err) {
+        console.error('Error sending affiliate reply:', err);
+      } finally {
+        setIsTranslating(false);
+      }
+      return;
+    }
+
     const targetComp = companies.find(c => String(c.id) === String(targetCompanyId));
     let targetLocale = (targetComp?.lastLocale as string) || (targetComp as any)?.last_locale || 'pt-PT';
 
@@ -1795,6 +1997,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     }
     if (tabId === 'affiliates') {
       void loadAffiliates();
+      void loadAffiliateChats();
+    }
+    if (tabId === 'messages') {
+      void loadAffiliates(true);
+      void loadAffiliateChats();
     }
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setMobileNavOpen(false);
@@ -1805,8 +2012,57 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     setActiveTab('messages');
     setSelectedCompanyId(companyId);
     selectedCompanyIdRef.current = companyId;
-    setMessages(getMessages(companyId));
-    markMessagesAsRead(companyId, 'master');
+
+    if (isAffiliateThreadId(companyId)) {
+      const affId = getAffiliateIdFromThread(companyId);
+      if (affiliatesListRef.current.length === 0) {
+        void loadAffiliates(true);
+      }
+      setMessages(buildAffiliateThreadMessages(affId));
+      // Otimisticamente marcar mensagens do afiliado como lidas
+      setAffiliateChatMessages(prev =>
+        prev.map(m =>
+          (String(m.companyId) === companyId && m.senderRole === 'user' && !m.read)
+            ? { ...m, read: true }
+            : m
+        )
+      );
+      markMessagesAsRead(companyId, 'master');
+      void fetch(`/api/master/affiliates/${encodeURIComponent(affId)}/chat/read`, {
+        method: 'POST',
+        headers: getAuthHeaders()
+      }).catch(() => {});
+      void fetch(`/api/affiliates/chat?affiliateId=${encodeURIComponent(affId)}`, {
+        headers: getAuthHeaders(),
+        cache: 'no-store'
+      })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data?.success && Array.isArray(data.messages)) {
+            const fetched: SupportMessage[] = data.messages.map((m: any) => ({
+              id: String(m.id),
+              companyId,
+              senderRole: m.senderRole === 'master' ? 'master' : 'user',
+              content: String(m.content || ''),
+              translatedContent: m.translatedContent ? String(m.translatedContent) : undefined,
+              timestamp: String(m.timestamp || new Date().toISOString()),
+              read: m.senderRole === 'user' ? true : Boolean(m.read)
+            }));
+            setAffiliateChatMessages(prev => {
+              const others = prev.filter(m => String(m.companyId) !== companyId);
+              return [...others, ...fetched];
+            });
+            if (selectedCompanyIdRef.current === companyId) {
+              setMessages(buildAffiliateThreadMessages(affId, fetched));
+            }
+          }
+        })
+        .catch(() => {});
+    } else {
+      setMessages(getMessages(companyId));
+      markMessagesAsRead(companyId, 'master');
+    }
+
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setMobileNavOpen(false);
     }
@@ -1815,12 +2071,25 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const handleClearChat = async (companyId: string) => {
     if (!window.confirm(mt.clearChatConfirm)) return;
     
-    try {
-      await supabase.from('messages').delete().eq('companyId', companyId);
-      await supabase.from('messages').delete().eq('company_id', companyId);
-      await supabase.from('messages').delete().eq('companyid', companyId);
-    } catch (e) {
-      console.warn("Erro ao apagar mensagens no Supabase:", e);
+    if (isAffiliateThreadId(companyId)) {
+      const affId = getAffiliateIdFromThread(companyId);
+      try {
+        await fetch(`/api/master/affiliates/${encodeURIComponent(affId)}/chat`, {
+          method: 'DELETE',
+          headers: getAuthHeaders()
+        });
+      } catch (e) {
+        console.warn("Erro ao apagar mensagens do afiliado:", e);
+      }
+      setAffiliateChatMessages(prev => prev.filter(m => String(m.companyId) !== String(companyId)));
+    } else {
+      try {
+        await supabase.from('messages').delete().eq('companyId', companyId);
+        await supabase.from('messages').delete().eq('company_id', companyId);
+        await supabase.from('messages').delete().eq('companyid', companyId);
+      } catch (e) {
+        console.warn("Erro ao apagar mensagens no Supabase:", e);
+      }
     }
 
     const allMsgs = getMessages();
@@ -2954,6 +3223,189 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
     return `${days <= 0 ? 0 : days} ${t.masterDaysOfUse}`;
   };
 
+  type ClientRefundInfo = {
+    status: 'free' | 'eligible' | 'expired';
+    purchaseMs: number | null;
+    deadlineMs: number | null;
+    amount: number;
+    planLabel: string;
+    source: 'stripe' | 'affiliate_log' | 'calculated' | 'manual' | 'none';
+    timeText: string;
+    isCurrentlyFree: boolean;
+  };
+
+  const getClientRefundInfo = (company: Company): ClientRefundInfo => {
+    const REFUND_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const isCurrentlyFree = company.plan === PlanType.FREE;
+
+    const paidTxs = transactions
+      .filter((tx) => String(tx.companyId) === String(company.id) && Number(tx.totalAmount || tx.amount || 0) > 0)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const latestTx = paidTxs[0] || null;
+
+    let affMatch: AffiliateReferral | null = null;
+    for (const aff of affiliatesList) {
+      const found = (aff.referrals || []).find(
+        (r) => String(r.companyId) === String(company.id) && Number(r.lastPurchaseAmount || 0) > 0 && r.lastPurchaseAt
+      );
+      if (found) {
+        affMatch = found;
+        break;
+      }
+    }
+
+    let purchaseMs: number | null = null;
+    let source: ClientRefundInfo['source'] = 'none';
+    let amount = 0;
+    let rawPlan = String(company.plan || PlanType.FREE);
+
+    if (latestTx && latestTx.date && !isNaN(new Date(latestTx.date).getTime())) {
+      purchaseMs = new Date(latestTx.date).getTime();
+      source = 'stripe';
+      amount = Number(latestTx.totalAmount || latestTx.amount || 0);
+      rawPlan = String(latestTx.planType || company.plan);
+    } else if (affMatch && affMatch.lastPurchaseAt && !isNaN(new Date(affMatch.lastPurchaseAt).getTime())) {
+      purchaseMs = new Date(affMatch.lastPurchaseAt).getTime();
+      source = 'affiliate_log';
+      amount = Number(affMatch.lastPurchaseAmount || 0);
+      rawPlan = String(affMatch.lastPurchasePlan || company.plan);
+    } else if (!isCurrentlyFree && company.subscriptionExpiresAt) {
+      const expMs = new Date(company.subscriptionExpiresAt).getTime();
+      if (!isNaN(expMs)) {
+        if (company.plan === PlanType.PREMIUM_ANNUAL) {
+          const startDate = new Date(expMs);
+          startDate.setFullYear(startDate.getFullYear() - 1);
+          purchaseMs = startDate.getTime();
+          amount = 89.9;
+        } else {
+          purchaseMs = expMs - 30 * 24 * 60 * 60 * 1000;
+          amount = 9.9;
+        }
+        source = company.isManual ? 'manual' : 'calculated';
+      }
+    }
+
+    if (!purchaseMs || (isCurrentlyFree && !latestTx)) {
+      return {
+        status: 'free',
+        purchaseMs: null,
+        deadlineMs: null,
+        amount: 0,
+        planLabel: getTranslatedPlan(company.plan),
+        source: 'none',
+        timeText: mt.refundFreeBadge,
+        isCurrentlyFree
+      };
+    }
+
+    const deadlineMs = purchaseMs + REFUND_WINDOW_MS;
+    const isEligible = nowMs <= deadlineMs;
+    const planLabel = getTranslatedPlan(rawPlan);
+
+    if (isEligible) {
+      const msLeft = Math.max(0, deadlineMs - nowMs);
+      const dLeft = Math.floor(msLeft / (24 * 60 * 60 * 1000));
+      const hLeft = Math.max(1, Math.floor((msLeft % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000)));
+      const timeText = dLeft > 0
+        ? `${mt.refundRemainingPrefix} ${dLeft}${mt.refundDaysShort} ${hLeft}${mt.refundHoursShort}`
+        : `${mt.refundRemainingPrefix} ${hLeft}${mt.refundHoursShort}`;
+      return {
+        status: 'eligible',
+        purchaseMs,
+        deadlineMs,
+        amount,
+        planLabel,
+        source,
+        timeText,
+        isCurrentlyFree
+      };
+    }
+
+    const msElapsed = Math.max(0, nowMs - purchaseMs);
+    const dElapsed = Math.floor(msElapsed / (24 * 60 * 60 * 1000));
+    const timeText = `${mt.refundExpiredAgoPrefix} ${dElapsed}${mt.refundDaysShort}`;
+    return {
+      status: 'expired',
+      purchaseMs,
+      deadlineMs,
+      amount,
+      planLabel,
+      source,
+      timeText,
+      isCurrentlyFree
+    };
+  };
+
+  const handleRecordManualRefund = async (company: Company) => {
+    const confirmText = mt.refundRecordManualConfirm.replace('{name}', company.name || '');
+    if (!window.confirm(confirmText)) return;
+
+    setIsRecordingManualRefund(true);
+    try {
+      const dateStr = new Date().toLocaleDateString(locale);
+      const noteAddition = mt.refundManualNoteEntry.replace('{date}', dateStr);
+      const updatedNotes = [company.masterNotes?.trim(), noteAddition].filter(Boolean).join('\n');
+
+      const updated: Company = {
+        ...company,
+        plan: PlanType.FREE,
+        subscriptionExpiresAt: undefined,
+        masterNotes: updatedNotes
+      };
+      await saveCompany(updated);
+      try {
+        await supabase.from('companies').update({
+          plan: PlanType.FREE,
+          subscriptionExpiresAt: null,
+          stripe_subscription_id: null,
+          master_notes: updatedNotes
+        }).eq('id', company.id);
+      } catch (e) {
+        console.warn('Direct Supabase update error on manual refund:', e);
+      }
+
+      await fetch('/api/affiliates/sync-referral-status', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          companyId: company.id,
+          companyName: company.name,
+          companyEmail: company.email,
+          plan: 'free',
+          subscriptionStatus: 'cancelled',
+          amount: 0,
+          triggerSalePush: false
+        })
+      }).catch(() => {});
+
+      fetch('/api/push/notify-user', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          companyId: company.id,
+          email: company.email,
+          title: 'Cancelamento & Estorno Registado ✅',
+          body: 'O cancelamento dentro do período experimental de 3 dias foi processado e a sua conta regressou ao Plano Grátis.',
+          sourceLang: 'pt',
+          url: '/?tab=plans'
+        })
+      }).catch(() => {});
+
+      setCompanies(prev => {
+        const next = prev.map(c => c.id === company.id ? updated : c);
+        companiesRef.current = next;
+        return next;
+      });
+      setRefundCheckCompany(null);
+      await loadData();
+      void loadAffiliates(true);
+      alert(mt.refundRecordManualSuccess.replace('{name}', company.name || ''));
+    } finally {
+      setIsRecordingManualRefund(false);
+    }
+  };
+
   const pendingUnlockCompanies = useMemo(() => {
     return companies.filter(c => Boolean(c.unlockRequested || (c as any).unlock_requested || (c as any).unlockrequested));
   }, [companies]);
@@ -2998,8 +3450,8 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
         <div className="fixed top-8 left-1/2 -translate-x-1/2 z-[10002] bg-blue-600 text-white px-8 py-4 rounded-[2rem] shadow-2xl flex items-center gap-4 animate-in slide-in-from-top border border-blue-400">
            <MessageSquare size={24} className="animate-bounce" />
            <div><p className="font-black text-xs uppercase tracking-widest">{lastMessageAlert.name}</p><p className="text-[10px] font-bold opacity-80 truncate max-w-[200px]">{lastMessageAlert.content}</p></div>
-           <button onClick={() => { setActiveTab('messages'); setLastMessageAlert(null); }} className="px-4 py-2 bg-white/20 rounded-xl text-[10px] font-black uppercase tracking-widest">{t.viewProof}</button>
-           <button onClick={() => setLastMessageAlert(null)}><X size={18} /></button>
+           <button onClick={() => { if (lastMessageAlert.companyId) { selectChat(lastMessageAlert.companyId); } else { selectMasterTab('messages'); } setLastMessageAlert(null); }} className="px-4 py-2 bg-white/20 rounded-xl text-[10px] font-black uppercase tracking-widest cursor-pointer">{t.viewProof}</button>
+           <button onClick={() => setLastMessageAlert(null)} className="cursor-pointer"><X size={18} /></button>
         </div>
       )}
 
@@ -3224,7 +3676,13 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               title: mt.navGroupCommerce,
               dotClass: 'bg-emerald-400',
               items: [
-                { id: 'affiliates', label: at.masterTabLabel, icon: QrCode },
+                {
+                  id: 'affiliates',
+                  label: at.masterTabLabel,
+                  icon: QrCode,
+                  badge: unreadAffiliatesTotalCount,
+                  badgeColor: 'red',
+                },
                 {
                   id: 'store',
                   label: t.masterStoreTab,
@@ -3678,25 +4136,79 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
               </div>
             )}
 
-            <div className="px-8 py-4 bg-white/5 border-b border-white/10 flex items-center gap-4">
-              <div className="relative flex-1">
-                <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input 
-                  type="text" 
-                  value={userSearchQuery} 
-                  onChange={e => setUserSearchQuery(e.target.value)} 
-                  placeholder={mt.searchUsersPlaceholder} 
-                  className="w-full bg-slate-950/60 border border-white/10 rounded-2xl pl-11 pr-4 py-3 text-xs font-bold text-white placeholder-slate-500 outline-none focus:border-amber-500/50 transition-colors"
-                />
+            <div className="px-8 py-4 bg-white/5 border-b border-white/10 space-y-3">
+              <div className="flex items-center gap-4">
+                <div className="relative flex-1">
+                  <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input 
+                    type="text" 
+                    value={userSearchQuery} 
+                    onChange={e => setUserSearchQuery(e.target.value)} 
+                    placeholder={mt.searchUsersPlaceholder} 
+                    className="w-full bg-slate-950/60 border border-white/10 rounded-2xl pl-11 pr-4 py-3 text-xs font-bold text-white placeholder-slate-500 outline-none focus:border-amber-500/50 transition-colors"
+                  />
+                </div>
+                {userSearchQuery && (
+                  <button 
+                    onClick={() => setUserSearchQuery('')} 
+                    className="text-xs font-black uppercase text-slate-400 hover:text-white px-3 py-2 bg-white/5 rounded-xl transition-all cursor-pointer"
+                  >
+                    {mt.clearBtn}
+                  </button>
+                )}
               </div>
-              {userSearchQuery && (
-                <button 
-                  onClick={() => setUserSearchQuery('')} 
-                  className="text-xs font-black uppercase text-slate-400 hover:text-white px-3 py-2 bg-white/5 rounded-xl transition-all cursor-pointer"
-                >
-                  {mt.clearBtn}
-                </button>
-              )}
+
+              {/* Banner & Filter for 3-Day Manual Refund Eligibility */}
+              {(() => {
+                const eligibleCount = companies.filter(c => getClientRefundInfo(c).status === 'eligible').length;
+                const expiredCount = companies.filter(c => getClientRefundInfo(c).status === 'expired').length;
+                return (
+                  <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-amber-500/20 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <ShieldCheck size={17} className="text-amber-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-black uppercase tracking-wider text-amber-300">{mt.refundBannerTitle}</p>
+                        <p className="text-[11px] text-slate-400 leading-snug mt-0.5">{mt.refundBannerDesc}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setUserRefundFilter('all')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+                          userRefundFilter === 'all'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {mt.refundFilterAll} ({companies.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUserRefundFilter('eligible')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+                          userRefundFilter === 'eligible'
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
+                        }`}
+                      >
+                        {mt.refundFilterEligible} ({eligibleCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUserRefundFilter('expired')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+                          userRefundFilter === 'expired'
+                            ? 'bg-rose-500 text-white'
+                            : 'bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25'
+                        }`}
+                      >
+                        {mt.refundFilterExpired} ({expiredCount})
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="overflow-x-auto">
@@ -3713,6 +4225,10 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 </thead>
                 <tbody className="divide-y divide-white/5">
                   {[...companies].filter(u => {
+                    if (userRefundFilter !== 'all') {
+                      const refInfo = getClientRefundInfo(u);
+                      if (refInfo.status !== userRefundFilter) return false;
+                    }
                     if (!userSearchQuery.trim()) return true;
                     const q = userSearchQuery.toLowerCase().trim();
                     return (
@@ -3807,9 +4323,41 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           </div>
                         </td>
                         <td className="px-8 py-6">
-                          <span className="text-[9px] font-black uppercase tracking-widest px-3 py-1 rounded-full border border-amber-500/50 text-amber-500">
-                            {getTranslatedPlan(user.plan)}
-                          </span>
+                          <div className="flex flex-col items-start gap-1.5">
+                            <span className="text-[9px] font-black uppercase tracking-widest px-3 py-1 rounded-full border border-amber-500/50 text-amber-500">
+                              {getTranslatedPlan(user.plan)}
+                            </span>
+                            {(() => {
+                              const refInfo = getClientRefundInfo(user);
+                              if (refInfo.status === 'free') return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setRefundCheckCompany(user)}
+                                  title={mt.refundCheckTooltip}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
+                                    refInfo.status === 'eligible'
+                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                                      : 'bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25'
+                                  }`}
+                                >
+                                  {refInfo.status === 'eligible' ? <ShieldCheck size={11} /> : <Ban size={11} />}
+                                  <span>
+                                    {refInfo.status === 'eligible' ? mt.refundEligibleBadge : mt.refundExpiredBadge}
+                                  </span>
+                                </button>
+                              );
+                            })()}
+                            {(() => {
+                              const refInfo = getClientRefundInfo(user);
+                              if (!refInfo.purchaseMs) return null;
+                              return (
+                                <span className="text-[10px] text-slate-400 font-semibold tabular-nums">
+                                  {mt.refundPurchasePrefix} {new Date(refInfo.purchaseMs).toLocaleDateString(locale)} • {refInfo.timeText}
+                                </span>
+                              );
+                            })()}
+                          </div>
                         </td>
                         <td className="px-8 py-6">
                           {isUnlockReq ? (
@@ -3907,29 +4455,83 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
         {activeTab === 'messages' && (() => {
           const normalizedQuery = chatUserSearch.trim().toLowerCase();
-          const orderedCompanies = [...companies]
-            .filter(c => {
+
+          type ChatThreadItem = {
+            id: string;
+            isAffiliate: boolean;
+            name: string;
+            email: string;
+            code?: string;
+            unread: number;
+            lastMsgTime: number;
+            company?: Company;
+            affiliate?: AffiliateWithDashboard;
+          };
+
+          const companyThreads: ChatThreadItem[] = companies.map(c => {
+            const cMsgs = getMessages(c.id);
+            const unread = cMsgs.filter(m => m.senderRole === 'user' && !m.read).length;
+            const lastMsg = cMsgs[cMsgs.length - 1];
+            const lastMsgTime = lastMsg?.timestamp ? new Date(lastMsg.timestamp).getTime() || 0 : 0;
+            return {
+              id: c.id,
+              isAffiliate: false,
+              name: c.name || mt.unknownUser,
+              email: c.email || '',
+              unread,
+              lastMsgTime,
+              company: c
+            };
+          });
+
+          const affiliateThreads: ChatThreadItem[] = affiliatesList.map(aff => {
+            const threadId = `affiliate_${aff.id}`;
+            const affMsgs = buildAffiliateThreadMessages(aff.id);
+            const unread = affMsgs.filter(m => m.senderRole === 'user' && !m.read).length;
+            const lastMsg = affMsgs[affMsgs.length - 1];
+            const lastMsgTime = lastMsg?.timestamp ? new Date(lastMsg.timestamp).getTime() || 0 : 0;
+            return {
+              id: threadId,
+              isAffiliate: true,
+              name: aff.type === 'store' ? (aff.storeName || aff.name) : aff.name,
+              email: aff.email || '',
+              code: aff.code,
+              unread,
+              lastMsgTime,
+              affiliate: aff
+            };
+          });
+
+          const allThreads = [...companyThreads, ...affiliateThreads];
+          const filteredThreads = allThreads
+            .filter(th => {
+              if (chatFilterType === 'users' && th.isAffiliate) return false;
+              if (chatFilterType === 'affiliates' && !th.isAffiliate) return false;
               if (!normalizedQuery) return true;
               return (
-                (c.name || '').toLowerCase().includes(normalizedQuery) ||
-                (c.email || '').toLowerCase().includes(normalizedQuery)
+                th.name.toLowerCase().includes(normalizedQuery) ||
+                th.email.toLowerCase().includes(normalizedQuery) ||
+                (th.code || '').toLowerCase().includes(normalizedQuery)
               );
             })
             .sort((a, b) => {
-              const unreadA = getMessages(a.id).filter(m => m.senderRole === 'user' && !m.read).length;
-              const unreadB = getMessages(b.id).filter(m => m.senderRole === 'user' && !m.read).length;
-              if (unreadA !== unreadB) return unreadB - unreadA;
-              const onlineA = getUserOnlineStatus(a).isOnline ? 1 : 0;
-              const onlineB = getUserOnlineStatus(b).isOnline ? 1 : 0;
+              if (a.unread !== b.unread) return b.unread - a.unread;
+              if (a.lastMsgTime !== b.lastMsgTime) return b.lastMsgTime - a.lastMsgTime;
+              const onlineA = a.company && getUserOnlineStatus(a.company).isOnline ? 1 : 0;
+              const onlineB = b.company && getUserOnlineStatus(b.company).isOnline ? 1 : 0;
               if (onlineA !== onlineB) return onlineB - onlineA;
-              return (a.name || '').localeCompare(b.name || '');
+              return a.name.localeCompare(b.name);
             });
 
-          const activeComp = selectedCompanyId ? companies.find(c => c.id === selectedCompanyId) : null;
+          const activeThread = selectedCompanyId
+            ? allThreads.find(th => String(th.id) === String(selectedCompanyId)) || null
+            : null;
+          const activeComp = activeThread?.company || null;
+          const activeAffiliate = activeThread?.affiliate || null;
 
           return (
             <div className="w-full max-w-full bg-white/5 border border-white/10 rounded-3xl lg:rounded-[2.5rem] overflow-hidden flex flex-col lg:flex-row h-[calc(100dvh-13rem)] min-h-[460px] max-h-[740px] animate-in fade-in">
-              {/* Users / Conversations Sidebar */}
+              {/* Users & Affiliates Conversations Sidebar */}
               <div
                 className={`${
                   selectedCompanyId ? 'hidden lg:flex' : 'flex'
@@ -3938,7 +4540,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                 <div className="shrink-0 p-4 sm:p-5 border-b border-white/10 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-black text-xs sm:text-sm uppercase tracking-widest text-slate-300 italic truncate">
-                      {t.masterChatConversations} ({companies.length})
+                      {t.masterChatConversations} ({allThreads.length})
                     </h3>
                     {unreadMessagesTotalCount > 0 && (
                       <span className="shrink-0 px-2.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider border border-red-400 shadow-sm tabular-nums">
@@ -3966,18 +4568,103 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                       </button>
                     )}
                   </div>
+
+                  {/* Filter Tabs: All / Users / Affiliates */}
+                  <div className="grid grid-cols-3 gap-1.5 bg-white/[0.03] p-1 rounded-xl border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setChatFilterType('all')}
+                      className={`py-1.5 px-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer truncate ${
+                        chatFilterType === 'all'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {mt.chatFilterAll} ({allThreads.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatFilterType('users')}
+                      className={`py-1.5 px-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer truncate ${
+                        chatFilterType === 'users'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {mt.chatFilterUsers} ({companies.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatFilterType('affiliates')}
+                      className={`py-1.5 px-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1 truncate ${
+                        chatFilterType === 'affiliates'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <span className="truncate">{mt.chatFilterAffiliates}</span>
+                      {unreadAffiliatesTotalCount > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[9px] font-black tabular-nums">
+                          +{unreadAffiliatesTotalCount}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar divide-y divide-white/5">
-                  {orderedCompanies.length === 0 ? (
+                  {filteredThreads.length === 0 ? (
                     <div className="p-8 text-center text-xs font-bold uppercase text-slate-500">
                       {mt.noUsersFound}
                     </div>
                   ) : (
-                    orderedCompanies.map(comp => {
-                      const unread = getMessages(comp.id).filter(m => m.senderRole === 'user' && !m.read).length;
+                    filteredThreads.map(th => {
+                      const isSelected = selectedCompanyId === th.id;
+                      if (th.isAffiliate && th.affiliate) {
+                        const aff = th.affiliate;
+                        const isStore = aff.type === 'store';
+                        const affMsgs = buildAffiliateThreadMessages(aff.id);
+                        const lastMsg = affMsgs[affMsgs.length - 1];
+                        return (
+                          <button
+                            key={th.id}
+                            type="button"
+                            onClick={() => selectChat(th.id)}
+                            className={`w-full p-3.5 sm:p-4 text-left flex items-center gap-3 hover:bg-white/5 relative transition-colors cursor-pointer ${
+                              isSelected ? 'bg-amber-500/15 border-l-4 border-l-amber-500' : ''
+                            }`}
+                          >
+                            <div className="relative shrink-0">
+                              <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-black ${
+                                isSelected ? 'bg-amber-500 text-slate-950' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              }`}>
+                                {isStore ? <StoreIcon size={18} /> : <QrCode size={18} />}
+                              </div>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <p className="font-black text-sm truncate text-white">{th.name}</p>
+                                <span className="shrink-0 text-[9px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded">
+                                  {mt.chatAffiliateBadge}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                                {lastMsg
+                                  ? lastMsg.content
+                                  : `${isStore ? at.typeStore : at.typeIndividual} • ${aff.code}`}
+                              </p>
+                            </div>
+                            {th.unread > 0 && (
+                              <span className="shrink-0 inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-red-600 text-white items-center justify-center text-[10px] font-black border border-slate-950 tabular-nums">
+                                +{th.unread}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      }
+
+                      const comp = th.company!;
                       const status = getUserOnlineStatus(comp);
-                      const isSelected = selectedCompanyId === comp.id;
                       return (
                         <button
                           key={comp.id}
@@ -4009,9 +4696,9 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               <span className="truncate">{status.isOnline ? mt.onlineNowSuffix : status.detail}</span>
                             </p>
                           </div>
-                          {unread > 0 && (
+                          {th.unread > 0 && (
                             <span className="shrink-0 inline-flex rounded-full h-5 min-w-[22px] px-1.5 bg-red-600 text-white items-center justify-center text-[10px] font-black border border-slate-950 tabular-nums">
-                              +{unread}
+                              +{th.unread}
                             </span>
                           )}
                         </button>
@@ -4027,7 +4714,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   selectedCompanyId ? 'flex' : 'hidden lg:flex'
                 } flex-1 min-w-0 min-h-0 flex-col bg-slate-900/30 overflow-hidden`}
               >
-                {selectedCompanyId && activeComp ? (
+                {selectedCompanyId && (activeComp || activeAffiliate) ? (
                   <>
                     <div className="shrink-0 p-3.5 sm:p-5 border-b border-white/10 bg-white/5 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -4040,7 +4727,28 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           <span>{mt.usersBackBtn}</span>
                         </button>
 
-                        {(() => {
+                        {activeAffiliate ? (
+                          <>
+                            <div className="relative shrink-0">
+                              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500 text-slate-950 rounded-xl flex items-center justify-center font-black">
+                                {activeAffiliate.type === 'store' ? <StoreIcon size={18} /> : <QrCode size={18} />}
+                              </div>
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <p className="font-black italic text-sm truncate text-white">
+                                  {activeAffiliate.type === 'store' ? (activeAffiliate.storeName || activeAffiliate.name) : activeAffiliate.name}
+                                </p>
+                                <span className="shrink-0 text-[9px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded">
+                                  {mt.chatAffiliateBadge}
+                                </span>
+                              </div>
+                              <p className="text-[10px] font-bold text-slate-400 mt-0.5 truncate">
+                                {activeAffiliate.code} • {activeAffiliate.email}
+                              </p>
+                            </div>
+                          </>
+                        ) : activeComp ? (() => {
                           const status = getUserOnlineStatus(activeComp);
                           return (
                             <>
@@ -4059,7 +4767,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               </div>
                             </>
                           );
-                        })()}
+                        })() : null}
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 max-w-full">
@@ -4071,38 +4779,93 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           }}
                           className="max-w-[140px] sm:max-w-[190px] min-w-0 bg-slate-950/90 border border-white/15 focus:border-amber-500 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-200 outline-none cursor-pointer truncate"
                         >
-                          {companies.map(c => {
-                            const unread = getMessages(c.id).filter(m => m.senderRole === 'user' && !m.read).length;
-                            return (
-                              <option key={c.id} value={c.id} className="bg-slate-900 text-white">
-                                {c.name}{unread > 0 ? ` (+${unread})` : ''}
-                              </option>
-                            );
-                          })}
+                          {affiliatesList.length > 0 && (
+                            <optgroup label={mt.chatFilterAffiliates} className="bg-slate-900 text-emerald-300">
+                              {affiliatesList.map(aff => {
+                                const unread = unreadAffiliateChatById[aff.id] || 0;
+                                const label = aff.type === 'store' ? (aff.storeName || aff.name) : aff.name;
+                                return (
+                                  <option key={`affiliate_${aff.id}`} value={`affiliate_${aff.id}`} className="bg-slate-900 text-white">
+                                    [{mt.chatAffiliateBadge}] {label}{unread > 0 ? ` (+${unread})` : ''}
+                                  </option>
+                                );
+                              })}
+                            </optgroup>
+                          )}
+                          <optgroup label={mt.chatFilterUsers} className="bg-slate-900 text-amber-300">
+                            {companies.map(c => {
+                              const unread = getMessages(c.id).filter(m => m.senderRole === 'user' && !m.read).length;
+                              return (
+                                <option key={c.id} value={c.id} className="bg-slate-900 text-white">
+                                  {c.name}{unread > 0 ? ` (+${unread})` : ''}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
                         </select>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowNotesModal(activeComp);
-                            setNotesTextValue(activeComp.masterNotes || '');
-                          }}
-                          className={`px-3 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                            activeComp.masterNotes && activeComp.masterNotes.trim()
-                              ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-md'
-                              : 'bg-white/10 text-slate-300 hover:text-white hover:bg-white/20'
-                          }`}
-                          title={mt.editNoteTooltip}
-                        >
-                          <FileText size={15} />
-                          <span className="hidden sm:inline">
-                            {activeComp.masterNotes && activeComp.masterNotes.trim() ? mt.notesBtnLabel : mt.addNoteBtnLabel}
-                          </span>
-                        </button>
+                        {activeAffiliate ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('affiliates');
+                              setSelectedAffiliateDetail(activeAffiliate);
+                            }}
+                            className="px-3 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30"
+                            title={mt.chatOpenAffiliatePanel}
+                          >
+                            <QrCode size={15} />
+                            <span className="hidden sm:inline">{mt.chatOpenAffiliatePanel}</span>
+                          </button>
+                        ) : activeComp ? (
+                          <div className="flex items-center gap-2 shrink-0">
+                            {(() => {
+                              const refInfo = getClientRefundInfo(activeComp);
+                              if (refInfo.status === 'free') return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setRefundCheckCompany(activeComp)}
+                                  title={mt.refundCheckTooltip}
+                                  className={`px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap border ${
+                                    refInfo.status === 'eligible'
+                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                                      : 'bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25'
+                                  }`}
+                                >
+                                  {refInfo.status === 'eligible' ? <ShieldCheck size={14} /> : <Ban size={14} />}
+                                  <span>
+                                    {refInfo.status === 'eligible'
+                                      ? `${mt.refundChatEligibleBadge} (${refInfo.timeText})`
+                                      : mt.refundChatExpiredBadge}
+                                  </span>
+                                </button>
+                              );
+                            })()}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowNotesModal(activeComp);
+                                setNotesTextValue(activeComp.masterNotes || '');
+                              }}
+                              className={`px-3 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+                                activeComp.masterNotes && activeComp.masterNotes.trim()
+                                  ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-md'
+                                  : 'bg-white/10 text-slate-300 hover:text-white hover:bg-white/20'
+                              }`}
+                              title={mt.editNoteTooltip}
+                            >
+                              <FileText size={15} />
+                              <span className="hidden sm:inline">
+                                {activeComp.masterNotes && activeComp.masterNotes.trim() ? mt.notesBtnLabel : mt.addNoteBtnLabel}
+                              </span>
+                            </button>
+                          </div>
+                        ) : null}
 
                         <button
                           type="button"
-                          onClick={() => handleClearChat(activeComp.id)}
+                          onClick={() => handleClearChat(selectedCompanyId)}
                           className="p-2 rounded-xl bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-white/10 transition-colors cursor-pointer shrink-0"
                           title={mt.clearChatTooltip}
                         >
@@ -5866,6 +6629,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
 
         {/* TAB: Afiliados (Pessoa Física vs Lojas + Acesso Completo aos Dados de Cada Afiliado) */}
         {activeTab === 'affiliates' && (() => {
+          const affReg = getAffiliateRegulationStrings(locale);
           const q = affiliatesSearch.trim().toLowerCase();
           const matchesQuery = (a: AffiliateWithDashboard) => {
             if (!q) return true;
@@ -6015,6 +6779,19 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   </button>
                   <button
                     type="button"
+                    onClick={() => selectChat(`affiliate_${aff.id}`)}
+                    className="relative px-3 py-2.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-[11px] font-black uppercase flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title={at.chatButton}
+                  >
+                    <MessageSquare size={14} />
+                    {(unreadAffiliateChatById[aff.id] || 0) > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[9px] font-black tabular-nums">
+                        +{unreadAffiliateChatById[aff.id]}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleToggleAffiliateActive(aff)}
                     className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 text-[11px] font-black uppercase cursor-pointer"
                     title={aff.active !== false ? at.masterDeactivateBtn : at.masterActivateBtn}
@@ -6056,6 +6833,14 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         className="w-full sm:w-64 pl-9 pr-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-semibold text-white outline-none focus:border-amber-500"
                       />
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAffRegulationModal(true)}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-amber-300 font-black text-xs uppercase tracking-wider cursor-pointer"
+                    >
+                      <FileText size={14} />
+                      <span>{affReg.regulationBtn}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -6268,6 +7053,9 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                 <p className="text-xl font-black text-amber-400 tabular-nums mt-0.5">
                                   {Number(detail.stats?.pendingCommission || 0).toFixed(2)} €
                                 </p>
+                                <p className="text-[10px] text-amber-200/80 mt-0.5 tabular-nums">
+                                  {affReg.eligibleStatLabel}: {Number(detail.stats?.eligibleCommission || 0).toFixed(2)} € • {affReg.inTrialStatLabel}: {Number(detail.stats?.inTrialCommission || 0).toFixed(2)} €
+                                </p>
                               </div>
                               <Clock size={18} className="text-amber-400" />
                             </div>
@@ -6411,8 +7199,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         {/* Referrals Table */}
                         <div className="bg-slate-950 border border-white/10 rounded-2xl overflow-hidden">
                           <div className="px-5 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
-                            <h4 className="text-sm font-black uppercase text-white">{at.referralsSectionTitle} ({detail.referrals.length})</h4>
-                            {Number(detail.stats?.pendingCommission || 0) > 0 && (
+                            <div>
+                              <h4 className="text-sm font-black uppercase text-white">{at.referralsSectionTitle} ({detail.referrals.length})</h4>
+                              <p className="text-[10px] text-slate-400 mt-0.5">{affReg.payoutNoticeTitle}</p>
+                            </div>
+                            {Number(detail.stats?.eligibleCommission || 0) > 0 && (
                               <button
                                 type="button"
                                 disabled={payingAllCommissions}
@@ -6436,7 +7227,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black uppercase cursor-pointer disabled:opacity-50"
                               >
                                 <CreditCard size={14} />
-                                <span>{payingAllCommissions ? at.loading : `${at.payAllPendingBtn} (${Number(detail.stats?.pendingCommission || 0).toFixed(2)} €)`}</span>
+                                <span>{payingAllCommissions ? at.loading : `${affReg.payEligibleBtn} (${Number(detail.stats?.eligibleCommission || 0).toFixed(2)} €)`}</span>
                               </button>
                             )}
                           </div>
@@ -6531,12 +7322,28 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                               </p>
                                             )}
                                           </div>
+                                        ) : r.commissionEligibility === 'forfeited' ? (
+                                          <div className="space-y-0.5">
+                                            <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[10px] font-black uppercase">
+                                              {affReg.commissionForfeitedBadge} • 0.00 €
+                                            </span>
+                                            <p className="text-[10px] text-slate-500">{affReg.forfeitedHint}</p>
+                                          </div>
                                         ) : commStatus === 'pending' ? (
-                                          <div className="flex flex-col gap-1.5 min-w-[180px]">
-                                            <div className="flex items-center justify-between gap-2">
-                                              <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-black uppercase tabular-nums">
-                                                {at.commissionPendingBadge} • {commAmt.toFixed(2)} €
+                                          <div className="flex flex-col gap-1.5 min-w-[190px]">
+                                            <div className="flex flex-col gap-0.5">
+                                              <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-black uppercase tabular-nums inline-block w-fit ${
+                                                r.commissionEligibility === 'in_trial'
+                                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                              }`}>
+                                                {r.commissionEligibility === 'in_trial' ? affReg.commissionTrialHoldBadge : affReg.commissionEligibleBadge} • {commAmt.toFixed(2)} €
                                               </span>
+                                              {r.commissionEligibility === 'in_trial' && r.commissionAvailableAt && (
+                                                <span className="text-[10px] text-amber-300/80">
+                                                  {affReg.availableAfterLabel} {new Date(r.commissionAvailableAt).toLocaleDateString(locale)}
+                                                </span>
+                                              )}
                                             </div>
                                             <div className="flex items-center gap-1.5">
                                               <input
@@ -6573,7 +7380,24 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                         </div>
                       </div>
 
-                      <div className="p-4 bg-slate-950 border-t border-white/10 flex justify-end">
+                      <div className="p-4 bg-slate-950 border-t border-white/10 flex items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const affId = detail.id;
+                            setSelectedAffiliateDetail(null);
+                            selectChat(`affiliate_${affId}`);
+                          }}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs uppercase cursor-pointer"
+                        >
+                          <MessageSquare size={14} />
+                          <span>{at.chatButton}</span>
+                          {(unreadAffiliateChatById[detail.id] || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black tabular-nums">
+                              +{unreadAffiliateChatById[detail.id]}
+                            </span>
+                          )}
+                        </button>
                         <button
                           type="button"
                           onClick={() => setSelectedAffiliateDetail(null)}
@@ -6859,6 +7683,11 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   </div>
                 </div>
               )}
+              <AffiliateRegulationModal
+                open={showAffRegulationModal}
+                onClose={() => setShowAffRegulationModal(false)}
+                locale={locale}
+              />
             </div>
           );
         })()}
@@ -6875,6 +7704,156 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
             }}
           />
         )}
+
+        {/* Modal de Verificação de Direito a Estorno Manual (3 Dias) */}
+        {refundCheckCompany && (() => {
+          const info = getClientRefundInfo(refundCheckCompany);
+          const sourceLabel =
+            info.source === 'stripe'
+              ? mt.refundSourceStripe
+              : info.source === 'affiliate_log'
+                ? mt.refundSourceAffiliateLog
+                : info.source === 'manual'
+                  ? mt.refundSourceManual
+                  : mt.refundSourceCalculated;
+
+          return (
+            <div className="fixed inset-0 z-[10002] flex items-center justify-center bg-slate-950/85 p-4 sm:p-6 backdrop-blur-md animate-in fade-in">
+              <div className="bg-slate-900 w-full max-w-xl rounded-[2.2rem] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+                <div className="p-6 border-b border-white/10 flex items-start justify-between gap-4 bg-white/[0.03]">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+                      info.status === 'eligible'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : info.status === 'expired'
+                          ? 'bg-rose-500 text-white'
+                          : 'bg-slate-700 text-slate-200'
+                    }`}>
+                      {info.status === 'eligible' ? <ShieldCheck size={24} /> : info.status === 'expired' ? <Ban size={24} /> : <Clock size={24} />}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+                        {mt.refundModalTitle}
+                      </p>
+                      <h3 className="text-lg sm:text-xl font-black text-white truncate">
+                        {refundCheckCompany.name}
+                      </h3>
+                      <p className="text-xs text-slate-400 truncate">
+                        {refundCheckCompany.email} • ID: {refundCheckCompany.id}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRefundCheckCompany(null)}
+                    className="p-2 text-slate-400 hover:text-white rounded-full bg-white/5 hover:bg-white/10 cursor-pointer"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+
+                <div className="p-6 overflow-y-auto space-y-4">
+                  {/* Clear Verdict Card */}
+                  <div className={`p-5 rounded-2xl border-2 space-y-1.5 ${
+                    info.status === 'eligible'
+                      ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-100'
+                      : info.status === 'expired'
+                        ? 'bg-rose-500/15 border-rose-500/50 text-rose-100'
+                        : 'bg-slate-800/70 border-white/10 text-slate-200'
+                  }`}>
+                    <div className="flex items-center gap-2">
+                      {info.status === 'eligible' ? (
+                        <CheckCircle size={20} className="text-emerald-400 shrink-0" />
+                      ) : info.status === 'expired' ? (
+                        <XCircle size={20} className="text-rose-400 shrink-0" />
+                      ) : (
+                        <AlertCircle size={20} className="text-slate-400 shrink-0" />
+                      )}
+                      <h4 className={`text-sm sm:text-base font-black uppercase tracking-tight ${
+                        info.status === 'eligible'
+                          ? 'text-emerald-300'
+                          : info.status === 'expired'
+                            ? 'text-rose-300'
+                            : 'text-slate-200'
+                      }`}>
+                        {info.status === 'eligible'
+                          ? mt.refundVerdictEligibleTitle
+                          : info.status === 'expired'
+                            ? mt.refundVerdictExpiredTitle
+                            : mt.refundVerdictFreeTitle}
+                      </h4>
+                    </div>
+                    <p className="text-xs leading-relaxed opacity-90">
+                      {info.status === 'eligible'
+                        ? mt.refundVerdictEligibleDesc
+                        : info.status === 'expired'
+                          ? mt.refundVerdictExpiredDesc
+                          : mt.refundVerdictFreeDesc}
+                    </p>
+                  </div>
+
+                  {/* Exact Timestamps & Amounts */}
+                  {info.status !== 'free' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-4 rounded-2xl bg-slate-950 border border-white/10">
+                        <p className="text-[10px] font-black uppercase text-slate-400">{mt.refundPurchaseDateLabel}</p>
+                        <p className="text-sm font-black text-white mt-1 tabular-nums">
+                          {info.purchaseMs ? new Date(info.purchaseMs).toLocaleString(locale) : '—'}
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-2xl bg-slate-950 border border-white/10">
+                        <p className="text-[10px] font-black uppercase text-slate-400">{mt.refundDeadlineLabel}</p>
+                        <p className={`text-sm font-black mt-1 tabular-nums ${
+                          info.status === 'eligible' ? 'text-emerald-400' : 'text-rose-400'
+                        }`}>
+                          {info.deadlineMs ? new Date(info.deadlineMs).toLocaleString(locale) : '—'}
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-2xl bg-slate-950 border border-white/10">
+                        <p className="text-[10px] font-black uppercase text-slate-400">{mt.refundTimeStatusLabel}</p>
+                        <p className={`text-sm font-black mt-1 ${
+                          info.status === 'eligible' ? 'text-emerald-400' : 'text-rose-400'
+                        }`}>
+                          {info.timeText}
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-2xl bg-slate-950 border border-white/10">
+                        <p className="text-[10px] font-black uppercase text-slate-400">{mt.refundAmountLabel}</p>
+                        <p className="text-sm font-black text-amber-400 mt-1 tabular-nums">
+                          {info.planLabel} {info.amount > 0 ? `• ${info.amount.toFixed(2)} €` : ''}
+                        </p>
+                        <p className="text-[10px] text-slate-400 mt-0.5">{mt.refundSourceLabel}: {sourceLabel}</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 bg-slate-950 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+                  {refundCheckCompany.plan !== PlanType.FREE && info.status === 'eligible' ? (
+                    <button
+                      type="button"
+                      disabled={isRecordingManualRefund}
+                      onClick={() => handleRecordManualRefund(refundCheckCompany)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                    >
+                      <CreditCard size={15} />
+                      <span>{isRecordingManualRefund ? '...' : mt.refundRecordManualBtn}</span>
+                    </button>
+                  ) : (
+                    <div />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRefundCheckCompany(null)}
+                    className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase cursor-pointer"
+                  >
+                    {mt.closeBtn}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Modal for Master Feedback / Rejection reason */}
         {jobFeedbackModal && (

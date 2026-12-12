@@ -1314,6 +1314,8 @@ async function startServer() {
     subscriptionStatus: "free" | "active" | "cancelled" | "expired" | "blocked";
     lastPurchasePlan?: string;
     lastPurchaseAmount?: number;
+    lastPurchaseAt?: string;
+    cancelledDuringTrial?: boolean;
     commissionAmount?: number;
     commissionStatus?: "none" | "pending" | "paid";
     commissionPaidAt?: string;
@@ -1323,6 +1325,8 @@ async function startServer() {
     createdAt: string;
     updatedAt?: string;
   }
+
+  const AFFILIATE_TRIAL_HOLD_DAYS = 3;
 
   interface AffiliatesStore {
     affiliates: AffiliateRecord[];
@@ -1701,8 +1705,12 @@ async function startServer() {
 
     const affRecord = store.affiliates.find((a) => String(a.id) === String(affiliateId));
     const affRate = normalizeCommissionRate(affRecord?.commissionRate, 20);
+    const affEmailClean = String(affRecord?.email || "").toLowerCase().trim();
+    const affPhoneDigits = String(affRecord?.phone || "").replace(/\D/g, "");
 
     const nowMs = Date.now();
+    const holdWindowMs = AFFILIATE_TRIAL_HOLD_DAYS * 24 * 60 * 60 * 1000;
+
     return rawRefs
       .map((r) => {
         const comp = companyMap.get(String(r.companyId));
@@ -1729,7 +1737,7 @@ async function startServer() {
 
         const effectivePlan = liveStatus === "expired" || liveStatus === "cancelled" ? "free" : livePlan;
         const displayPurchaseAmount =
-          typeof r.lastPurchaseAmount === "number" && r.lastPurchaseAmount > 0
+          typeof r.lastPurchaseAmount === "number"
             ? r.lastPurchaseAmount
             : effectivePlan === "premium_annual"
               ? 89.9
@@ -1737,29 +1745,74 @@ async function startServer() {
                 ? 9.9
                 : 0;
 
+        const compEmailClean = String(comp?.email || r.companyEmail || "").toLowerCase().trim();
+        const compPhoneDigits = String(comp?.phone || "").replace(/\D/g, "");
+        const isSelfReferral = Boolean(
+          (affEmailClean && compEmailClean && affEmailClean === compEmailClean) ||
+          (affPhoneDigits.length >= 7 && compPhoneDigits.length >= 7 && affPhoneDigits === compPhoneDigits)
+        );
+
+        const saleRefIso = r.lastPurchaseAt || (displayPurchaseAmount > 0 ? (r.createdAt || r.updatedAt) : r.createdAt);
+        const saleStartMs = saleRefIso && !isNaN(new Date(saleRefIso).getTime()) ? new Date(saleRefIso).getTime() : nowMs;
+        const holdEndMs = saleStartMs + holdWindowMs;
+        const updatedMs = r.updatedAt && !isNaN(new Date(r.updatedAt).getTime()) ? new Date(r.updatedAt).getTime() : nowMs;
+        const cancelledWithinTrial =
+          Boolean(r.cancelledDuringTrial) ||
+          ((liveStatus === "cancelled" || liveStatus === "expired") && updatedMs < holdEndMs) ||
+          (liveStatus === "cancelled" && displayPurchaseAmount <= 0);
+
         const isPaidCommission = r.commissionStatus === "paid";
         const calculatedCommission = displayPurchaseAmount > 0
           ? Math.round(displayPurchaseAmount * (affRate / 100) * 100) / 100
           : 0;
-        const commissionAmount = isPaidCommission
-          ? (typeof r.commissionAmount === "number" && r.commissionAmount >= 0 ? r.commissionAmount : calculatedCommission)
-          : calculatedCommission;
-        const commissionStatus: "none" | "pending" | "paid" = isPaidCommission
-          ? "paid"
-          : displayPurchaseAmount > 0
-            ? "pending"
-            : "none";
+
+        let commissionEligibility: "none" | "in_trial" | "eligible" | "forfeited" | "paid" = "none";
+        let commissionStatus: "none" | "pending" | "paid" = "none";
+        let commissionAmount = 0;
+
+        if (isPaidCommission) {
+          commissionEligibility = "paid";
+          commissionStatus = "paid";
+          commissionAmount =
+            typeof r.commissionAmount === "number" && r.commissionAmount >= 0
+              ? r.commissionAmount
+              : calculatedCommission;
+        } else if (isSelfReferral || liveStatus === "blocked" || (displayPurchaseAmount > 0 && cancelledWithinTrial)) {
+          commissionEligibility = "forfeited";
+          commissionStatus = "none";
+          commissionAmount = 0;
+        } else if (calculatedCommission <= 0) {
+          commissionEligibility = "none";
+          commissionStatus = "none";
+          commissionAmount = 0;
+        } else if (liveStatus === "active" && nowMs < holdEndMs) {
+          commissionEligibility = "in_trial";
+          commissionStatus = "pending";
+          commissionAmount = calculatedCommission;
+        } else if (liveStatus === "cancelled" || liveStatus === "expired") {
+          commissionEligibility = "forfeited";
+          commissionStatus = "none";
+          commissionAmount = 0;
+        } else {
+          commissionEligibility = "eligible";
+          commissionStatus = "pending";
+          commissionAmount = calculatedCommission;
+        }
 
         return {
           ...r,
           companyName: comp?.name || r.companyName || "Utilizador",
-          companyEmail: comp?.email || r.companyEmail || "",
+          companyEmail: compEmailClean,
           plan: effectivePlan,
           subscriptionStatus: liveStatus,
           subscriptionExpiresAt: liveExp || undefined,
           lastPurchaseAmount: displayPurchaseAmount,
+          lastPurchaseAt: saleRefIso || undefined,
+          cancelledDuringTrial: cancelledWithinTrial,
           commissionAmount,
           commissionStatus,
+          commissionEligibility,
+          commissionAvailableAt: displayPurchaseAmount > 0 ? new Date(holdEndMs).toISOString() : undefined,
           commissionPaidAt: r.commissionPaidAt,
           commissionNote: r.commissionNote,
           isBlocked
@@ -1778,6 +1831,8 @@ async function startServer() {
     let totalRevenue = 0;
     let totalCommissionEarned = 0;
     let pendingCommission = 0;
+    let inTrialCommission = 0;
+    let eligibleCommission = 0;
     let paidCommission = 0;
 
     referrals.forEach((r) => {
@@ -1797,7 +1852,7 @@ async function startServer() {
         freeSignups++;
       }
       const saleAmt = typeof r.lastPurchaseAmount === "number" && r.lastPurchaseAmount > 0 ? r.lastPurchaseAmount : 0;
-      if (saleAmt > 0) {
+      if (saleAmt > 0 && r.commissionEligibility !== "forfeited") {
         totalRevenue += saleAmt;
       }
       const commAmt = typeof r.commissionAmount === "number" && r.commissionAmount >= 0
@@ -1806,7 +1861,12 @@ async function startServer() {
       if (r.commissionStatus === "paid") {
         paidCommission += commAmt;
         totalCommissionEarned += commAmt;
-      } else if (saleAmt > 0 || r.commissionStatus === "pending") {
+      } else if (r.commissionEligibility === "in_trial") {
+        inTrialCommission += commAmt;
+        pendingCommission += commAmt;
+        totalCommissionEarned += commAmt;
+      } else if (r.commissionEligibility === "eligible" || (r.commissionStatus === "pending" && r.commissionEligibility !== "forfeited" && commAmt > 0)) {
+        eligibleCommission += commAmt;
         pendingCommission += commAmt;
         totalCommissionEarned += commAmt;
       }
@@ -1823,6 +1883,8 @@ async function startServer() {
       totalRevenue: round2(totalRevenue),
       totalCommissionEarned: round2(totalCommissionEarned),
       pendingCommission: round2(pendingCommission),
+      inTrialCommission: round2(inTrialCommission),
+      eligibleCommission: round2(eligibleCommission),
       paidCommission: round2(paidCommission)
     };
   };
@@ -1949,6 +2011,12 @@ async function startServer() {
     const affiliate = store.affiliates.find((a) => String(a.id) === String(existingRef.affiliateId));
     const normPlan = params.plan ? normalizePlanForAffiliate(params.plan) : normalizePlanForAffiliate(existingRef.plan);
     const nowIso = new Date().toISOString();
+    const hasPaidAmount = typeof params.lastPurchaseAmount === "number" && params.lastPurchaseAmount > 0;
+    const prevSaleMs = existingRef.lastPurchaseAt
+      ? new Date(existingRef.lastPurchaseAt).getTime()
+      : new Date(existingRef.createdAt || nowIso).getTime();
+    const isCancelledNow = params.subscriptionStatus === "cancelled" || params.subscriptionStatus === "blocked";
+    const withinTrialWindow = Date.now() - prevSaleMs < AFFILIATE_TRIAL_HOLD_DAYS * 24 * 60 * 60 * 1000;
 
     const updatedRef: AffiliateReferralRecord = {
       ...existingRef,
@@ -1958,6 +2026,8 @@ async function startServer() {
       subscriptionStatus: params.subscriptionStatus || existingRef.subscriptionStatus,
       ...(params.lastPurchasePlan ? { lastPurchasePlan: normalizePlanForAffiliate(params.lastPurchasePlan) } : {}),
       ...(typeof params.lastPurchaseAmount === "number" ? { lastPurchaseAmount: params.lastPurchaseAmount } : {}),
+      ...(hasPaidAmount ? { lastPurchaseAt: nowIso, cancelledDuringTrial: false } : {}),
+      ...(isCancelledNow && withinTrialWindow ? { cancelledDuringTrial: true } : {}),
       ...(params.subscriptionExpiresAt !== undefined ? { subscriptionExpiresAt: params.subscriptionExpiresAt } : {}),
       updatedAt: nowIso
     };
@@ -2024,7 +2094,10 @@ async function startServer() {
             if (error) console.error("Error updating company plan:", error);
 
             try {
-              const amountTotal = (session.amount_total || (isAnn ? 8990 : 990)) / 100;
+              const rawAmountTotal = typeof session.amount_total === "number"
+                ? session.amount_total
+                : (isAnn ? 8990 : 990);
+              const amountTotal = rawAmountTotal / 100;
               const amountBase = Math.round((amountTotal / 1.23) * 100) / 100;
               const ivaAmount = Math.round((amountTotal - amountBase) * 100) / 100;
 
@@ -2067,7 +2140,7 @@ async function startServer() {
                 lastPurchaseAmount: amountTotal,
                 subscriptionExpiresAt: expiryDate.toISOString(),
                 eventUniqueId: `stripe_${session.id}`,
-                triggerSalePush: true
+                triggerSalePush: amountTotal > 0
               }).catch(() => {});
             } catch (txErr) {
               console.error("Error recording transaction in webhook:", txErr);
@@ -2117,9 +2190,37 @@ async function startServer() {
                 ).catch(() => {});
               }
               if (!error) {
-                const paidAmount = typeof invoice.amount_paid === "number" && invoice.amount_paid > 0
+                const paidAmount = typeof invoice.amount_paid === "number"
                   ? invoice.amount_paid / 100
                   : (isAnn ? 89.9 : 9.9);
+                if (paidAmount > 0) {
+                  try {
+                    const twoMinsAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+                    const { data: recentTx } = await supabase
+                      .from("transactions")
+                      .select("id")
+                      .eq("company_id", companyId)
+                      .gte("date", twoMinsAgo)
+                      .limit(1);
+                    if (!recentTx || recentTx.length === 0) {
+                      const { data: compRow } = await supabase.from("companies").select("name").eq("id", companyId).maybeSingle();
+                      const amountBase = Math.round((paidAmount / 1.23) * 100) / 100;
+                      const ivaAmount = Math.round((paidAmount - amountBase) * 100) / 100;
+                      await supabase.from("transactions").insert({
+                        id: Math.random().toString(36).substr(2, 9).toUpperCase(),
+                        company_id: companyId,
+                        company_name: compRow?.name || "Cliente",
+                        plan_type: planType,
+                        amount: amountBase,
+                        iva_amount: ivaAmount,
+                        total_amount: paidAmount,
+                        date: new Date().toISOString()
+                      });
+                    }
+                  } catch (txInvErr) {
+                    console.warn("Could not backfill transaction on invoice.paid:", txInvErr);
+                  }
+                }
                 void updateAffiliateReferralsOnCompanyChange({
                   companyId,
                   plan: planType,
@@ -2128,7 +2229,7 @@ async function startServer() {
                   lastPurchaseAmount: paidAmount,
                   subscriptionExpiresAt: expiryDate,
                   eventUniqueId: `inv_${invoice.id}`,
-                  triggerSalePush: invoice.billing_reason !== "subscription_cycle"
+                  triggerSalePush: paidAmount > 0 && invoice.billing_reason !== "subscription_cycle"
                 }).catch(() => {});
               }
             }
@@ -2167,6 +2268,38 @@ async function startServer() {
                 eventUniqueId: `cancel_${subscription.id}_${row.id}`,
                 triggerSalePush: false
               }).catch(() => {});
+            }
+          }
+          break;
+        }
+        case "charge.refunded": {
+          const charge = event.data.object as Stripe.Charge;
+          const customerId = typeof charge.customer === "string" ? charge.customer : charge.customer?.id;
+          const isFullRefund = Boolean(charge.refunded || (charge.amount > 0 && charge.amount_refunded >= charge.amount));
+          if (customerId) {
+            const { data: refundedRows } = await supabase
+              .from("companies")
+              .select("id")
+              .eq("stripe_customer_id", customerId);
+            if (Array.isArray(refundedRows)) {
+              if (isFullRefund) {
+                await supabase
+                  .from("companies")
+                  .update({ plan: "free", stripe_subscription_id: null, subscription_expires_at: null })
+                  .eq("stripe_customer_id", customerId);
+              }
+              for (const row of refundedRows) {
+                if (!row?.id) continue;
+                void updateAffiliateReferralsOnCompanyChange({
+                  companyId: String(row.id),
+                  plan: "free",
+                  subscriptionStatus: "cancelled",
+                  lastPurchaseAmount: 0,
+                  subscriptionExpiresAt: "",
+                  eventUniqueId: `refund_${charge.id}_${row.id}`,
+                  triggerSalePush: false
+                }).catch(() => {});
+              }
             }
           }
           break;
@@ -5564,6 +5697,11 @@ async function startServer() {
         return res.json({ success: true, linked: false, reason: "Affiliate code not found or inactive" });
       }
 
+      const affEmailClean = String(affiliate.email || "").toLowerCase().trim();
+      if (companyEmail && affEmailClean && companyEmail === affEmailClean) {
+        return res.json({ success: true, linked: false, reason: "Self-referral not allowed" });
+      }
+
       const nowIso = new Date().toISOString();
       const existingIdx = store.referrals.findIndex((r) => String(r.companyId) === companyId);
       const refStatus: "free" | "active" = normPlan === "free" ? "free" : "active";
@@ -5576,7 +5714,7 @@ async function startServer() {
             companyEmail: companyEmail || store.referrals[existingIdx].companyEmail,
             plan: normPlan,
             subscriptionStatus: refStatus,
-            ...(normPlan !== "free" ? { lastPurchasePlan: normPlan, lastPurchaseAmount: purchaseAmount } : {}),
+            ...(normPlan !== "free" ? { lastPurchasePlan: normPlan, lastPurchaseAmount: purchaseAmount, lastPurchaseAt: nowIso } : {}),
             updatedAt: nowIso
           }
         : {
@@ -5588,7 +5726,7 @@ async function startServer() {
             companyEmail,
             plan: normPlan,
             subscriptionStatus: refStatus,
-            ...(normPlan !== "free" ? { lastPurchasePlan: normPlan, lastPurchaseAmount: purchaseAmount } : {}),
+            ...(normPlan !== "free" ? { lastPurchasePlan: normPlan, lastPurchaseAmount: purchaseAmount, lastPurchaseAt: nowIso } : {}),
             createdAt: nowIso,
             updatedAt: nowIso
           };
@@ -5773,6 +5911,7 @@ async function startServer() {
       if (payAll) {
         liveRefs.forEach((lr) => {
           if (lr.commissionStatus === "paid") return;
+          if (lr.commissionEligibility !== "eligible") return;
           const saleAmt = Number(lr.lastPurchaseAmount || 0);
           if (saleAmt <= 0) return;
           const rIdx = store.referrals.findIndex((r) => String(r.id) === String(lr.id));
