@@ -17,9 +17,11 @@
     <meta name="application-name" content="Átrios">
     <meta name="msapplication-TileColor" content="#020617">
     <meta name="msapplication-TileImage" content="/pwa-192x192.png">
-    <meta name="description" content="A plataforma definitiva para profissionais da construção civil. Crie orçamentos profissionais em PDF, controle gastos, registe pagamentos e gira as suas obras com o ÁTRIOS.">
-    <meta name="keywords" content="construção civil, orçamentos, gestão de obras, software construção, pedreiro, empreiteiro, faturação obras, portugal">
-    <meta name="author" content="ÁTRIOS">
+    <meta name="description" content="A plataforma definitiva para profissionais da construção civil em Portugal e no mundo. Crie orçamentos profissionais em PDF, controle gastos e gira as suas obras com o ÁTRIOS, desenvolvido em Coimbra, Portugal.">
+    <meta name="keywords" content="construção civil, gestão de obras, orçamentos em PDF, software construção portugal, coimbra, empreiteiro, controlo financeiro obras, átrios build">
+    <meta name="author" content="Jeferson Santos, Iza Braga, João Paulo Magnovask, Madalena Ferraz — Atrios Software (Coimbra, Portugal)">
+    <meta name="geo.region" content="PT-06">
+    <meta name="geo.placename" content="Coimbra, Portugal">
     <link rel="canonical" href="https://www.atriosbuild.pt/" />
     <meta name="robots" content="index, follow">
     <link rel="manifest" href="/manifest.json">
@@ -27,22 +29,122 @@
     
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
+    <meta property="og:site_name" content="ÁTRIOS Build">
+    <meta property="og:locale" content="pt_PT">
     <meta property="og:url" content="https://www.atriosbuild.pt/">
     <meta property="og:title" content="ÁTRIOS - Gestão de Orçamentos e Obras para Construção Civil">
-    <meta property="og:description" content="A plataforma definitiva para profissionais da construção civil. Crie orçamentos profissionais em PDF, controle gastos, registe pagamentos e gira as suas obras com o ÁTRIOS.">
+    <meta property="og:description" content="Plataforma de gestão de obras, orçamentos em PDF e controlo financeiro para construção civil. Criada em Coimbra, Portugal pela equipa Átrios.">
     <meta property="og:image" content="https://www.atriosbuild.pt/og-image.png">
 
     <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image">
     <meta property="twitter:url" content="https://www.atriosbuild.pt/">
     <meta property="twitter:title" content="ÁTRIOS - Gestão de Orçamentos e Obras para Construção Civil">
-    <meta property="twitter:description" content="A plataforma definitiva para profissionais da construção civil. Crie orçamentos profissionais em PDF, controle gastos, registe pagamentos e gira as suas obras com o ÁTRIOS.">
+    <meta property="twitter:description" content="Plataforma de gestão de obras, orçamentos em PDF e controlo financeiro para construção civil. Criada em Coimbra, Portugal pela equipa Átrios.">
     <meta property="twitter:image" content="https://www.atriosbuild.pt/og-image.png">
+
+    <!-- Schema.org Structured Data (Organization, Founders, Location & SoftwareApplication) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://www.atriosbuild.pt/#organization",
+            "name": "Atrios Software",
+            "alternateName": ["Átrios", "Átrios Build"],
+            "url": "https://www.atriosbuild.pt/",
+            "email": "atriossoftware@gmail.com",
+            "description": "Plataforma tecnológica portuguesa focada em gestão de obras, orçamentos em PDF, controlo financeiro e comunicação multilingue com IA para a construção civil.",
+            "foundingLocation": {
+              "@type": "Place",
+              "name": "Coimbra, Portugal"
+            },
+            "address": {
+              "@type": "PostalAddress",
+              "addressLocality": "Coimbra",
+              "addressRegion": "Coimbra",
+              "addressCountry": "PT"
+            },
+            "founder": [
+              {
+                "@type": "Person",
+                "name": "Jeferson Santos",
+                "jobTitle": "CEO & Fundador — Direção Executiva e Visão de Produto"
+              },
+              {
+                "@type": "Person",
+                "name": "Iza Braga",
+                "jobTitle": "CFO & Cofundadora — Setor Financeiro, Estratégia Económica e Conformidade"
+              },
+              {
+                "@type": "Person",
+                "name": "João Paulo Magnovask",
+                "jobTitle": "CTO & Arquiteto-Chefe de Software — Liderança Técnica e Engenharia de Software"
+              },
+              {
+                "@type": "Person",
+                "name": "Madalena Ferraz",
+                "jobTitle": "COO & Cofundadora — Operações, Experiência do Cliente e Coordenação Executiva"
+              }
+            ],
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "email": "atriossoftware@gmail.com",
+              "contactType": "customer support",
+              "availableLanguage": ["Portuguese", "English", "Spanish", "French", "Italian"]
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://www.atriosbuild.pt/#website",
+            "url": "https://www.atriosbuild.pt/",
+            "name": "ÁTRIOS Build — Gestão de Obras e Orçamentos",
+            "publisher": {
+              "@id": "https://www.atriosbuild.pt/#organization"
+            }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://www.atriosbuild.pt/#software",
+            "name": "ÁTRIOS Build",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web, Android, iOS",
+            "url": "https://www.atriosbuild.pt/",
+            "description": "Software de gestão de construção civil: orçamentos em PDF, diário de obras, controlo de custos e horas de equipa, e tradução automática com IA em tempo real.",
+            "creator": {
+              "@id": "https://www.atriosbuild.pt/#organization"
+            },
+            "publisher": {
+              "@id": "https://www.atriosbuild.pt/#organization"
+            }
+          }
+        ]
+      }
+    </script>
 
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body class="bg-slate-50 text-slate-900">
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>ÁTRIOS Build — Gestão de Orçamentos e Obras para Construção Civil</h1>
+        <h2>O Objetivo da Átrios</h2>
+        <p>Desenvolvida em Coimbra, Portugal pela Atrios Software, a plataforma Átrios moderniza a gestão na construção civil, unindo orçamentos profissionais em PDF, acompanhamento diário de obras, controlo financeiro e tradução automática em tempo real.</p>
+        <h3>Equipa Criadora e Liderança — Coimbra, Portugal</h3>
+        <h4>Jeferson Santos — CEO & Fundador</h4>
+        <p>Direção executiva, estratégia global, visão de produto e expansão.</p>
+        <h4>Iza Braga — CFO & Cofundadora</h4>
+        <p>Setor financeiro, estratégia económica e conformidade.</p>
+        <h4>João Paulo Magnovask — CTO & Arquiteto-Chefe de Software</h4>
+        <p>Liderança técnica e de engenharia de software, arquitetura cloud, segurança e inteligência artificial.</p>
+        <h4>Madalena Ferraz — COO & Cofundadora</h4>
+        <p>Gestão operacional, experiência do cliente e coordenação institucional.</p>
+        <h5>Sede Institucional: Coimbra, Portugal</h5>
+        <h6>Atrios Software • Contacto oficial: atriossoftware@gmail.com</h6>
+      </main>
+    </noscript>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function() {

@@ -52,12 +52,15 @@ import {
   Bot,
   Radio,
   SlidersHorizontal,
-  Bell
+  Bell,
+  MapPin,
+  Building2
 } from 'lucide-react';
 import { Translation, Locale } from '../translations';
 import { CurrencyCode, CURRENCIES, HeroVideoConfig, ActionVideoConfig } from '../types';
 import { landingTranslations } from './landingTranslations';
 import { LOCALE_OPTIONS, getLandingExtended } from './landingExtendedTranslations';
+import { getLandingAboutStrings } from './landingAboutTranslations';
 import { getStoredHeroVideoConfig, getStoredActionVideoConfig, extractYouTubeId, fetchCloudAppSettings } from '../services/storage';
 import { ClientRequestModal } from './ClientRequestModal';
 import { playTTSAudio, stopAllAudio } from '../services/ttsAudio';
@@ -263,6 +266,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // Get full extended landing translations for the active locale (fallback to pt-PT)
   const ltx = getLandingExtended(locale);
   const lt = landingTranslations[locale] || landingTranslations['pt-PT'];
+  const about = getLandingAboutStrings(locale);
 
   const activeLocale = LOCALE_OPTIONS.find(o => o.value === locale) || LOCALE_OPTIONS[0];
 
@@ -413,6 +417,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button onClick={() => scrollToSection('para-profissionais')} className="hover:text-[#ff5722] transition-colors cursor-pointer">
                 {ltx.nav.forPros}
               </button>
+              <button onClick={() => scrollToSection('sobre-nos')} className="hover:text-[#ff5722] transition-colors cursor-pointer">
+                {about.navLabel}
+              </button>
             </nav>
 
             {/* Language Selector + Auth Actions */}
@@ -540,6 +547,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   className="w-full text-left py-2.5 px-3.5 rounded-xl text-slate-800 hover:bg-orange-50 hover:text-[#ff5722] active:bg-orange-100 transition-all font-bold cursor-pointer"
                 >
                   {ltx.nav.forPros}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('sobre-nos')}
+                  className="w-full text-left py-2.5 px-3.5 rounded-xl text-slate-800 hover:bg-orange-50 hover:text-[#ff5722] active:bg-orange-100 transition-all font-bold cursor-pointer"
+                >
+                  {about.navLabel}
                 </button>
 
                 <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
@@ -1623,6 +1637,153 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
+      {/* 6.5. SECTION "SOBRE A ÁTRIOS & EQUIPA CRIADORA" (Coimbra, Portugal) */}
+      <section id="sobre-nos" className="py-14 sm:py-24 bg-white border-t border-slate-100 w-full max-w-full overflow-hidden scroll-mt-20 sm:scroll-mt-28">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full max-w-full space-y-10 sm:space-y-14">
+
+          {/* Section Header */}
+          <div className="max-w-3xl text-left space-y-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-orange-500/10 text-[#ff5722] border border-orange-500/20 text-[11px] font-black uppercase tracking-wider">
+              <MapPin size={13} className="shrink-0" />
+              <span>{about.eyebrow}</span>
+            </div>
+            <h2 className="text-2xl sm:text-4xl lg:text-[42px] font-black tracking-tight text-slate-950 leading-tight break-words">
+              {about.sectionTitle}
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600 font-normal leading-relaxed break-words">
+              {about.sectionSubtitle}
+            </p>
+          </div>
+
+          {/* Mission & Institutional HQ Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
+            <div className="lg:col-span-7 bg-slate-50 rounded-2xl sm:rounded-3xl p-6 sm:p-8 border border-slate-200/80 flex flex-col justify-between space-y-6 text-left">
+              <div className="space-y-3">
+                <h3 className="text-xl sm:text-2xl font-black text-slate-950 tracking-tight">
+                  {about.missionTitle}
+                </h3>
+                <p className="text-sm sm:text-base text-slate-700 leading-relaxed break-words">
+                  {about.missionParagraph1}
+                </p>
+                <p className="text-sm sm:text-base text-slate-600 leading-relaxed break-words">
+                  {about.missionParagraph2}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-4 border-t border-slate-200/80">
+                {about.pillars.map((pillar, idx) => (
+                  <div key={idx} className="bg-white rounded-2xl p-4 border border-slate-200/70 space-y-1.5">
+                    <h4 className="text-xs font-black text-slate-950 uppercase tracking-wide leading-snug">
+                      {pillar.title}
+                    </h4>
+                    <p className="text-xs text-slate-600 leading-relaxed break-words">
+                      {pillar.detail}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 bg-[#0b1329] rounded-2xl sm:rounded-3xl p-6 sm:p-8 text-white border border-slate-800 shadow-xl flex flex-col justify-between space-y-6 text-left">
+              <div className="space-y-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#ff5722] text-white flex items-center justify-center shadow-md shadow-orange-500/20">
+                  <Building2 size={22} />
+                </div>
+                <h4 className="text-xs font-black uppercase tracking-widest text-amber-400">
+                  {about.hqTitle}
+                </h4>
+                <p className="text-2xl font-black tracking-tight text-white flex items-center gap-2">
+                  <MapPin size={20} className="text-[#ff5722] shrink-0" />
+                  <span>{about.hqLocation}</span>
+                </p>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  {about.hqDetail}
+                </p>
+              </div>
+
+              <div className="space-y-3 pt-4 border-t border-white/10">
+                <h5 className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                  {about.pillarsHeading}
+                </h5>
+                <ul className="space-y-2 text-xs text-slate-200">
+                  {about.pillars.map((p, idx) => (
+                    <li key={idx} className="flex items-center gap-2">
+                      <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+                      <span className="font-semibold">{p.title}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="pt-2 flex items-center gap-2 text-xs text-slate-300">
+                  <Mail size={14} className="text-amber-400 shrink-0" />
+                  <a href="mailto:atriossoftware@gmail.com" className="hover:text-white font-semibold underline-offset-2 hover:underline">
+                    atriossoftware@gmail.com
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Founding Team & Leadership */}
+          <div className="space-y-6">
+            <div className="text-left space-y-1.5">
+              <h3 className="text-xl sm:text-3xl font-black tracking-tight text-slate-950">
+                {about.teamTitle}
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 max-w-2xl leading-relaxed">
+                {about.teamSubtitle}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+              {about.members.map((member, idx) => (
+                <article
+                  key={member.name}
+                  className="bg-slate-50 hover:bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 hover:border-orange-300 hover:shadow-md transition-all flex flex-col justify-between text-left space-y-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-3">
+                      <div className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 ${
+                        idx === 0
+                          ? 'bg-[#ff5722] text-white'
+                          : idx === 1
+                          ? 'bg-[#0b1329] text-amber-400'
+                          : idx === 2
+                          ? 'bg-slate-900 text-emerald-400'
+                          : 'bg-slate-200 text-slate-900'
+                      }`}>
+                        {member.initials}
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="text-base font-black text-slate-950 leading-tight truncate">
+                          {member.name}
+                        </h4>
+                        <h5 className="text-xs font-extrabold text-[#ff5722] leading-snug mt-0.5">
+                          {member.role}
+                        </h5>
+                      </div>
+                    </div>
+
+                    <h6 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 bg-white border border-slate-200/80 rounded-xl px-3 py-1.5 leading-snug">
+                      {member.area}
+                    </h6>
+
+                    <p className="text-xs text-slate-600 leading-relaxed break-words">
+                      {member.description}
+                    </p>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/70 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                    <MapPin size={12} className="text-slate-400 shrink-0" />
+                    <span>{about.hqLocation}</span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+
+        </div>
+      </section>
+
       {/* 7. FOOTER */}
       <footer className="py-10 sm:py-14 bg-white border-t border-slate-100 text-slate-600 w-full max-w-full overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full max-w-full">
@@ -1675,6 +1836,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </h4>
               <ul className="space-y-2 text-xs font-medium text-slate-500">
                 <li><span className="text-slate-700 font-bold">Atrios Software</span></li>
+                <li className="flex items-center gap-1.5">
+                  <MapPin size={13} className="text-slate-400 shrink-0" />
+                  <span>{about.hqLocation}</span>
+                </li>
+                <li><button onClick={() => scrollToSection('sobre-nos')} className="hover:text-slate-900 cursor-pointer">{about.navLabel}</button></li>
                 <li className="flex items-center gap-1.5 truncate">
                   <Mail size={13} className="text-slate-400 shrink-0" />
                   <a href="mailto:atriossoftware@gmail.com" className="hover:text-slate-900 truncate">atriossoftware@gmail.com</a>
