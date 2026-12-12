@@ -1299,6 +1299,7 @@ async function startServer() {
     active: boolean;
     commissionRate?: number;
     payoutDetails?: string;
+    payoutDetailsUpdatedAt?: string;
     createdAt: string;
     updatedAt?: string;
   }
@@ -1416,6 +1417,7 @@ async function startServer() {
         ? normalizeCommissionRate(row.commission_rate, 20)
         : 20,
       payoutDetails: row.payout_details ? String(row.payout_details) : "",
+      ...(row.payout_details_updated_at ? { payoutDetailsUpdatedAt: String(row.payout_details_updated_at) } : {}),
       createdAt: String(row.created_at || new Date().toISOString()),
       updatedAt: String(row.updated_at || row.created_at || new Date().toISOString())
     };
@@ -1642,6 +1644,7 @@ async function startServer() {
     active: aff.active !== false,
     commissionRate: normalizeCommissionRate(aff.commissionRate, 20),
     payoutDetails: aff.payoutDetails || "",
+    payoutDetailsUpdatedAt: aff.payoutDetailsUpdatedAt || "",
     createdAt: aff.createdAt,
     updatedAt: aff.updatedAt || aff.createdAt
   });
@@ -5508,7 +5511,6 @@ async function startServer() {
       const affId = `AFF-${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
 
       const commissionRate = normalizeCommissionRate(req.body?.commissionRate, 20);
-      const payoutDetails = String(req.body?.payoutDetails || "").trim();
 
       const newAffiliate: AffiliateRecord = {
         id: affId,
@@ -5523,7 +5525,7 @@ async function startServer() {
         locale,
         active: true,
         commissionRate,
-        payoutDetails,
+        payoutDetails: "",
         createdAt: nowIso,
         updatedAt: nowIso
       };
@@ -5675,6 +5677,45 @@ async function startServer() {
       return res.json({ success: true, locale: nextLocale });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.patch("/api/affiliates/payout-details", async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      const payload = token ? verifyAuthToken(token) : null;
+      if (!payload || payload.role !== "affiliate" || !payload.affiliateId) {
+        return res.status(401).json({ success: false, error: "Apenas o próprio afiliado autenticado pode alterar os dados de pagamento." });
+      }
+      const payoutDetails = String(req.body?.payoutDetails || "").trim().slice(0, 300);
+      const confirmedLiability = req.body?.confirmedLiability === true;
+      if (!payoutDetails || payoutDetails.length < 4) {
+        return res.status(400).json({ success: false, error: "Introduza os seus dados de pagamento (IBAN / MBWay / PIX)." });
+      }
+      if (!confirmedLiability) {
+        return res.status(400).json({ success: false, error: "É necessário confirmar que os dados estão corretos." });
+      }
+
+      const targetId = String(payload.affiliateId).trim();
+      const store = await loadAffiliatesStore(true);
+      const idx = store.affiliates.findIndex((a) => String(a.id) === targetId);
+      if (idx === -1) return res.status(404).json({ success: false, error: "Afiliado não encontrado." });
+
+      const nowIso = new Date().toISOString();
+      store.affiliates[idx] = {
+        ...store.affiliates[idx],
+        payoutDetails,
+        payoutDetailsUpdatedAt: nowIso,
+        updatedAt: nowIso
+      };
+      await saveAffiliatesStore(store);
+
+      return res.json({
+        success: true,
+        affiliate: sanitizeAffiliatePublic(store.affiliates[idx])
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message || "Erro ao guardar dados de pagamento." });
     }
   });
 
@@ -5870,7 +5911,6 @@ async function startServer() {
         ...(req.body?.commissionRate !== undefined
           ? { commissionRate: normalizeCommissionRate(req.body.commissionRate, current.commissionRate ?? 20) }
           : {}),
-        ...(typeof req.body?.payoutDetails === "string" ? { payoutDetails: req.body.payoutDetails.trim() } : {}),
         updatedAt: new Date().toISOString()
       };
       await saveAffiliatesStore(store);

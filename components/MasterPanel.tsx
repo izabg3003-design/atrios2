@@ -225,7 +225,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const [affiliatesSearch, setAffiliatesSearch] = useState('');
   const [selectedAffiliateDetail, setSelectedAffiliateDetail] = useState<AffiliateWithDashboard | null>(null);
   const [selectedAffiliateQr, setSelectedAffiliateQr] = useState('');
-  const [affiliateDetailCopied, setAffiliateDetailCopied] = useState<'code' | 'link' | null>(null);
+  const [affiliateDetailCopied, setAffiliateDetailCopied] = useState<'code' | 'link' | 'payout' | null>(null);
   const [affiliatePublicOrigin, setAffiliatePublicOrigin] = useState<string>(
     typeof window !== 'undefined' ? window.location.origin : 'https://atrios.app'
   );
@@ -239,12 +239,10 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   const [newAffPassword, setNewAffPassword] = useState('');
   const [newAffLocale, setNewAffLocale] = useState<Locale>(locale);
   const [newAffCommissionRate, setNewAffCommissionRate] = useState('20');
-  const [newAffPayoutDetails, setNewAffPayoutDetails] = useState('');
   const [isCreatingAffiliate, setIsCreatingAffiliate] = useState(false);
   const [createAffiliateError, setCreateAffiliateError] = useState<string | null>(null);
   const [createAffiliateSuccess, setCreateAffiliateSuccess] = useState<string | null>(null);
   const [affCommissionRateInput, setAffCommissionRateInput] = useState('20');
-  const [affPayoutDetailsInput, setAffPayoutDetailsInput] = useState('');
   const [savingCommissionSettings, setSavingCommissionSettings] = useState(false);
   const [commissionSaveMsg, setCommissionSaveMsg] = useState<string | null>(null);
   const [commissionPayNoteMap, setCommissionPayNoteMap] = useState<Record<string, string>>({});
@@ -623,10 +621,9 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
   useEffect(() => {
     if (selectedAffiliateDetail) {
       setAffCommissionRateInput(String(selectedAffiliateDetail.commissionRate ?? 20));
-      setAffPayoutDetailsInput(selectedAffiliateDetail.payoutDetails || '');
       setCommissionSaveMsg(null);
     }
-  }, [selectedAffiliateDetail?.id, selectedAffiliateDetail?.commissionRate, selectedAffiliateDetail?.payoutDetails]);
+  }, [selectedAffiliateDetail?.id, selectedAffiliateDetail?.commissionRate]);
 
   const loadData = async () => {
     setIsSyncing(true);
@@ -6975,7 +6972,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                   if (low.includes('month') || low.includes('mensal') || low.includes('premium')) return at.planMonthly;
                   return at.planFree;
                 };
-                const copyDetailValue = async (val: string, kind: 'code' | 'link') => {
+                const copyDetailValue = async (val: string, kind: 'code' | 'link' | 'payout') => {
                   try {
                     await navigator.clipboard.writeText(val);
                     setAffiliateDetailCopied(kind);
@@ -7070,34 +7067,22 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-2 border-t border-white/10">
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start pt-2 border-t border-white/10">
                             <div className="md:col-span-3 space-y-1">
                               <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
                                 {at.commissionRateLabel}
                               </label>
-                              <input
-                                type="number"
-                                min={0}
-                                max={100}
-                                step={0.5}
-                                value={affCommissionRateInput}
-                                onChange={(e) => setAffCommissionRateInput(e.target.value)}
-                                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs font-black text-white outline-none focus:border-amber-500"
-                              />
-                            </div>
-                            <div className="md:col-span-6 space-y-1">
-                              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
-                                {at.payoutDetailsLabel}
-                              </label>
-                              <input
-                                type="text"
-                                value={affPayoutDetailsInput}
-                                onChange={(e) => setAffPayoutDetailsInput(e.target.value)}
-                                placeholder={at.payoutDetailsPlaceholder}
-                                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs font-semibold text-white outline-none focus:border-amber-500"
-                              />
-                            </div>
-                            <div className="md:col-span-3 flex flex-wrap gap-2">
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  step={0.5}
+                                  value={affCommissionRateInput}
+                                  onChange={(e) => setAffCommissionRateInput(e.target.value)}
+                                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs font-black text-white outline-none focus:border-amber-500"
+                                />
+                              </div>
                               <button
                                 type="button"
                                 disabled={savingCommissionSettings}
@@ -7109,8 +7094,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                       method: 'PATCH',
                                       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                                       body: JSON.stringify({
-                                        commissionRate: Number(affCommissionRateInput),
-                                        payoutDetails: affPayoutDetailsInput.trim()
+                                        commissionRate: Number(affCommissionRateInput)
                                       })
                                     });
                                     const data = await res.json();
@@ -7130,10 +7114,51 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                                     setSavingCommissionSettings(false);
                                   }
                                 }}
-                                className="w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-black text-[11px] uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                                className="w-full mt-1.5 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-black text-[11px] uppercase tracking-wider cursor-pointer disabled:opacity-50"
                               >
                                 {savingCommissionSettings ? at.loading : at.saveCommissionSettingsBtn}
                               </button>
+                            </div>
+                            <div className="md:col-span-9 p-3.5 rounded-xl bg-slate-900/80 border border-white/10 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                    {at.payoutDetailsLabel}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300">
+                                    {at.payoutSelfFilledMasterBadge}
+                                  </span>
+                                </div>
+                                {detail.payoutDetails && (
+                                  <button
+                                    type="button"
+                                    onClick={() => copyDetailValue(detail.payoutDetails || '', 'payout')}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-black text-white cursor-pointer"
+                                  >
+                                    {affiliateDetailCopied === 'payout' ? <Check size={12} /> : <Copy size={12} />}
+                                    <span>{affiliateDetailCopied === 'payout' ? at.copiedFeedback : at.copyCodeBtn}</span>
+                                  </button>
+                                )}
+                              </div>
+                              <p className={`text-xs font-mono break-all ${detail.payoutDetails ? 'font-bold text-white' : 'italic text-slate-400'}`}>
+                                {detail.payoutDetails ? detail.payoutDetails : at.payoutNotSetLabel}
+                              </p>
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-slate-400">
+                                <span>{at.payoutMasterReadOnlyNote}</span>
+                                {detail.payoutDetailsUpdatedAt && (
+                                  <span className="font-semibold text-emerald-300 tabular-nums">
+                                    {at.payoutLastUpdatedLabel}:{' '}
+                                    {new Date(detail.payoutDetailsUpdatedAt).toLocaleString(locale, {
+                                      day: '2-digit',
+                                      month: '2-digit',
+                                      year: 'numeric',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      second: '2-digit'
+                                    })}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
 
@@ -7450,8 +7475,7 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                               document: newAffDocument.trim(),
                               password: newAffPassword,
                               locale: newAffLocale,
-                              commissionRate: Number(newAffCommissionRate) || 20,
-                              payoutDetails: newAffPayoutDetails.trim()
+                              commissionRate: Number(newAffCommissionRate) || 20
                             })
                           });
                           const data = await res.json();
@@ -7466,7 +7490,6 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           setNewAffDocument('');
                           setNewAffPassword('');
                           setNewAffCommissionRate('20');
-                          setNewAffPayoutDetails('');
                           setShowCreateAffiliateModal(false);
                           setCreateAffiliateSuccess(`${at.masterCreateSuccess} (${data.affiliate?.code || ''})`);
                           await loadAffiliates(true);
@@ -7649,17 +7672,10 @@ const MasterPanel: React.FC<MasterPanelProps> = ({ onLogout, locale, onLocaleCha
                           />
                         </div>
 
-                        <div className="space-y-1.5">
-                          <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
-                            {at.payoutDetailsLabel}
-                          </label>
-                          <input
-                            type="text"
-                            value={newAffPayoutDetails}
-                            onChange={(e) => setNewAffPayoutDetails(e.target.value)}
-                            placeholder={at.payoutDetailsPlaceholder}
-                            className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/10 text-sm font-semibold text-white outline-none focus:border-amber-500"
-                          />
+                        <div className="space-y-1.5 flex flex-col justify-end">
+                          <div className="p-3 rounded-xl bg-slate-950 border border-white/10 text-[11px] text-slate-300 leading-relaxed">
+                            {at.payoutMasterReadOnlyNote}
+                          </div>
                         </div>
                       </div>
 

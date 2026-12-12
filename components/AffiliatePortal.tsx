@@ -34,7 +34,8 @@ import {
   X,
   Headphones,
   Loader2,
-  ShieldCheck
+  ShieldCheck,
+  AlertTriangle
 } from 'lucide-react';
 import { Affiliate, AffiliateReferral, AffiliateStats, AffiliateSubscriptionStatus, AffiliateType, SupportMessage } from '../types';
 import { Locale } from '../translations';
@@ -144,6 +145,13 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
   const [chatTranslations, setChatTranslations] = useState<Record<string, string>>({});
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
+  // Self-managed Payout Details state + confirmation balloon
+  const [payoutInput, setPayoutInput] = useState<string>(initialSession?.affiliate?.payoutDetails || '');
+  const [showPayoutConfirmModal, setShowPayoutConfirmModal] = useState(false);
+  const [isSavingPayout, setIsSavingPayout] = useState(false);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+  const [payoutSuccessMsg, setPayoutSuccessMsg] = useState<string | null>(null);
+
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
 
@@ -186,6 +194,55 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
   useEffect(() => {
     void refreshPushState();
   }, [affiliate?.id]);
+
+  useEffect(() => {
+    setPayoutInput(affiliate?.payoutDetails || '');
+  }, [affiliate?.id, affiliate?.payoutDetails]);
+
+  const handleRequestSavePayout = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPayoutError(null);
+    setPayoutSuccessMsg(null);
+    if (payoutInput.trim().length < 4) {
+      setPayoutError(at.payoutEmptyError);
+      return;
+    }
+    setShowPayoutConfirmModal(true);
+  };
+
+  const handleConfirmSavePayout = async () => {
+    if (!token || !affiliate) return;
+    setIsSavingPayout(true);
+    setPayoutError(null);
+    try {
+      const res = await fetch('/api/affiliates/payout-details', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          payoutDetails: payoutInput.trim(),
+          confirmedLiability: true
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success || !data.affiliate) {
+        setPayoutError(data?.error || at.authErrorGeneric);
+        setShowPayoutConfirmModal(false);
+        return;
+      }
+      setAffiliate(data.affiliate);
+      saveAffiliateSession({ token, affiliate: data.affiliate });
+      setPayoutSuccessMsg(at.payoutSavedSuccess);
+      setShowPayoutConfirmModal(false);
+    } catch {
+      setPayoutError(at.authErrorGeneric);
+      setShowPayoutConfirmModal(false);
+    } finally {
+      setIsSavingPayout(false);
+    }
+  };
 
   const registerAffiliatePush = async (aff: Affiliate, targetLoc: Locale, explicit = false) => {
     const pushCompanyId = `affiliate_${aff.id}`;
@@ -965,6 +1022,74 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
               </div>
             </div>
 
+            {/* Self-Managed Payout Details (IBAN / MBWay / PIX) */}
+            <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-[#0b1329] text-amber-400 flex items-center justify-center shrink-0">
+                    <CreditCard size={19} />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-black text-slate-950">
+                      {at.payoutSelfManagedTitle}
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      {at.payoutSelfManagedDesc}
+                    </p>
+                  </div>
+                </div>
+                {affiliate.payoutDetailsUpdatedAt && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700 shrink-0 tabular-nums">
+                    <Clock size={13} className="text-slate-500 shrink-0" />
+                    <span>
+                      {at.payoutLastUpdatedLabel}:{' '}
+                      {new Date(affiliate.payoutDetailsUpdatedAt).toLocaleString(locale, {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit'
+                      })}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <form onSubmit={handleRequestSavePayout} className="flex flex-col sm:flex-row gap-3">
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={payoutInput}
+                  onChange={(e) => {
+                    setPayoutInput(e.target.value);
+                    if (payoutError) setPayoutError(null);
+                    if (payoutSuccessMsg) setPayoutSuccessMsg(null);
+                  }}
+                  placeholder={at.payoutDetailsPlaceholder}
+                  className="flex-1 min-w-0 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:border-slate-950 text-sm font-semibold text-slate-900 outline-none"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0b1329] hover:bg-[#15203f] text-white text-xs font-black uppercase tracking-wider cursor-pointer shrink-0 transition-colors"
+                >
+                  <Check size={15} className="text-amber-400" />
+                  <span>{at.payoutSaveBtn}</span>
+                </button>
+              </form>
+
+              {payoutError && (
+                <p className="text-xs font-bold text-rose-600 flex items-center gap-1.5">
+                  <AlertTriangle size={14} className="shrink-0" /> {payoutError}
+                </p>
+              )}
+              {payoutSuccessMsg && (
+                <p className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
+                  <CheckCircle2 size={14} className="shrink-0" /> {payoutSuccessMsg}
+                </p>
+              )}
+            </div>
+
             {/* Experimental Period & Anti-Fraud Rule Banner */}
             <div className="bg-white rounded-3xl border border-amber-200 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
               <div className="flex items-start gap-3.5 min-w-0">
@@ -1353,6 +1478,61 @@ export const AffiliatePortal: React.FC<AffiliatePortalProps> = ({
             </div>
           )}
         </>
+      )}
+
+      {showPayoutConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-md rounded-3xl border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-6 space-y-4">
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={22} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base sm:text-lg font-black text-slate-950 leading-tight">
+                    {at.payoutConfirmModalTitle}
+                  </h3>
+                  <p className="text-sm font-bold text-slate-800 mt-1">
+                    {at.payoutConfirmModalQuestion}
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+                  {at.payoutDetailsLabel}
+                </span>
+                <p className="text-sm font-mono font-bold text-slate-950 break-all mt-1">
+                  {payoutInput.trim()}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-950 leading-relaxed">
+                {at.payoutConfirmModalWarning}
+              </div>
+
+              <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={isSavingPayout}
+                  onClick={() => setShowPayoutConfirmModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                >
+                  {at.payoutConfirmModalCancel}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingPayout}
+                  onClick={handleConfirmSavePayout}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#ff5722] hover:bg-[#e64a19] text-white text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingPayout && <Loader2 size={14} className="animate-spin" />}
+                  <span>{at.payoutConfirmModalConfirm}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       <AffiliateRegulationModal

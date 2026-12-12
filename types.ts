@@ -413,6 +413,7 @@ export interface Affiliate {
   active: boolean;
   commissionRate?: number;
   payoutDetails?: string;
+  payoutDetailsUpdatedAt?: string;
   createdAt: string;
   updatedAt?: string;
 }

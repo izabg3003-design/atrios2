@@ -165,6 +165,22 @@ export interface AffiliateTranslationSet {
   chatYou: string;
   chatTranslatedLabel: string;
   chatAskQuestion: string;
+
+  // Self-managed Affiliate Payout Details & Confirmation Modal
+  payoutSelfManagedTitle: string;
+  payoutSelfManagedDesc: string;
+  payoutSaveBtn: string;
+  payoutSavedSuccess: string;
+  payoutLastUpdatedLabel: string;
+  payoutNotSetLabel: string;
+  payoutEmptyError: string;
+  payoutSelfFilledMasterBadge: string;
+  payoutMasterReadOnlyNote: string;
+  payoutConfirmModalTitle: string;
+  payoutConfirmModalQuestion: string;
+  payoutConfirmModalWarning: string;
+  payoutConfirmModalCancel: string;
+  payoutConfirmModalConfirm: string;
 }
 
 const ptPT: AffiliateTranslationSet = {
@@ -306,7 +322,7 @@ const ptPT: AffiliateTranslationSet = {
   markUnpaidBtn: 'Anular Pagamento',
   payAllPendingBtn: 'Pagar Todas Pendentes',
   paymentNotePlaceholder: 'Ref. transferência / IBAN / MBWay (opcional)',
-  saveCommissionSettingsBtn: 'Guardar Taxa & Dados',
+  saveCommissionSettingsBtn: 'Guardar Taxa (%)',
   commissionSavedFeedback: 'Dados de comissão guardados!',
   paidOnLabel: 'Pago em',
   chatButton: 'Chat Suporte',
@@ -318,7 +334,22 @@ const ptPT: AffiliateTranslationSet = {
   chatSupportTeam: 'Suporte Átrios',
   chatYou: 'Você',
   chatTranslatedLabel: 'Traduzido automaticamente',
-  chatAskQuestion: 'Tirar Dúvida no Chat'
+  chatAskQuestion: 'Tirar Dúvida no Chat',
+
+  payoutSelfManagedTitle: 'Dados de Pagamento (IBAN / MBWay / PIX)',
+  payoutSelfManagedDesc: 'Preencha ou atualize abaixo os seus dados para receber as suas comissões. A responsabilidade pela exatidão destes dados é exclusivamente sua.',
+  payoutSaveBtn: 'Guardar Dados de Pagamento',
+  payoutSavedSuccess: 'Dados de pagamento guardados e registados com sucesso!',
+  payoutLastUpdatedLabel: 'Última alteração em',
+  payoutNotSetLabel: 'Ainda não preenchido pelo afiliado',
+  payoutEmptyError: 'Por favor, preencha os seus dados de pagamento (IBAN / MBWay / PIX).',
+  payoutSelfFilledMasterBadge: 'Preenchido pelo afiliado',
+  payoutMasterReadOnlyNote: 'Os dados de pagamento (IBAN / MBWay / PIX) são preenchidos exclusivamente pelo próprio afiliado no Portal de Afiliados.',
+  payoutConfirmModalTitle: 'Confirme os Dados de Pagamento',
+  payoutConfirmModalQuestion: 'Estes dados estão realmente corretos?',
+  payoutConfirmModalWarning: 'O pagamento das comissões será realizado exatamente com estes dados. A Átrios não assume qualquer culpa ou responsabilidade caso os dados estejam errados.',
+  payoutConfirmModalCancel: 'Voltar e Corrigir',
+  payoutConfirmModalConfirm: 'Sim, Estão Corretos — Guardar'
 };
 
 const ptBR: AffiliateTranslationSet = {
@@ -335,9 +366,13 @@ const ptBR: AffiliateTranslationSet = {
   signupReferralChecking: 'Validando código...',
   masterConfirmDelete: 'Tem certeza que deseja excluir este afiliado e todo o histórico?',
   masterOnlyRegisterNotice: 'O cadastro de novos afiliados (Pessoa Física ou Lojas) é realizado exclusivamente pela administração Master.',
-  saveCommissionSettingsBtn: 'Salvar Taxa & Dados',
+  saveCommissionSettingsBtn: 'Salvar Taxa (%)',
   commissionSavedFeedback: 'Dados de comissão salvos!',
-  chatSubtitle: 'Tem alguma dúvida sobre comissões, links ou vendas? Fale conosco aqui.'
+  chatSubtitle: 'Tem alguma dúvida sobre comissões, links ou vendas? Fale conosco aqui.',
+  payoutSelfManagedDesc: 'Preencha ou atualize abaixo os seus dados para receber as suas comissões. A responsabilidade pela exatidão destes dados é exclusivamente sua.',
+  payoutSaveBtn: 'Salvar Dados de Pagamento',
+  payoutSavedSuccess: 'Dados de pagamento salvos e registrados com sucesso!',
+  payoutConfirmModalConfirm: 'Sim, Estão Corretos — Salvar'
 };
 
 const enUS: AffiliateTranslationSet = {
@@ -479,7 +514,7 @@ const enUS: AffiliateTranslationSet = {
   markUnpaidBtn: 'Undo Payout',
   payAllPendingBtn: 'Pay All Pending',
   paymentNotePlaceholder: 'Transfer ref / payout note (optional)',
-  saveCommissionSettingsBtn: 'Save Rate & Details',
+  saveCommissionSettingsBtn: 'Save Commission Rate (%)',
   commissionSavedFeedback: 'Commission settings saved!',
   paidOnLabel: 'Paid on',
   chatButton: 'Support Chat',
@@ -491,7 +526,22 @@ const enUS: AffiliateTranslationSet = {
   chatSupportTeam: 'Átrios Support',
   chatYou: 'You',
   chatTranslatedLabel: 'Auto-translated',
-  chatAskQuestion: 'Ask via Chat'
+  chatAskQuestion: 'Ask via Chat',
+
+  payoutSelfManagedTitle: 'Payout Details (IBAN / Bank / PayPal)',
+  payoutSelfManagedDesc: 'Enter or update your payout details below to receive your commissions. You are solely responsible for ensuring these details are accurate.',
+  payoutSaveBtn: 'Save Payout Details',
+  payoutSavedSuccess: 'Payout details saved and timestamped!',
+  payoutLastUpdatedLabel: 'Last updated on',
+  payoutNotSetLabel: 'Not yet filled in by the affiliate',
+  payoutEmptyError: 'Please enter your payout details first.',
+  payoutSelfFilledMasterBadge: 'Filled by affiliate',
+  payoutMasterReadOnlyNote: 'Payout details (IBAN / MBWay / PIX) are filled in exclusively by the affiliate inside the Affiliate Portal.',
+  payoutConfirmModalTitle: 'Confirm Your Payout Details',
+  payoutConfirmModalQuestion: 'Are these payout details truly correct?',
+  payoutConfirmModalWarning: 'All commission payments will be sent using these exact details. Átrios assumes no liability or responsibility if the provided details are incorrect.',
+  payoutConfirmModalCancel: 'Review & Edit',
+  payoutConfirmModalConfirm: 'Yes, They Are Correct — Save'
 };
 
 const esES: AffiliateTranslationSet = {
@@ -633,7 +683,7 @@ const esES: AffiliateTranslationSet = {
   markUnpaidBtn: 'Anular Pago',
   payAllPendingBtn: 'Pagar Todas Pendientes',
   paymentNotePlaceholder: 'Ref. transferencia / nota (opcional)',
-  saveCommissionSettingsBtn: 'Guardar Tasa y Datos',
+  saveCommissionSettingsBtn: 'Guardar Tasa (%)',
   commissionSavedFeedback: '¡Datos de comisión guardados!',
   paidOnLabel: 'Pagado el',
   chatButton: 'Chat de Soporte',
@@ -645,7 +695,22 @@ const esES: AffiliateTranslationSet = {
   chatSupportTeam: 'Soporte Átrios',
   chatYou: 'Tú',
   chatTranslatedLabel: 'Traducido automáticamente',
-  chatAskQuestion: 'Consultar por Chat'
+  chatAskQuestion: 'Consultar por Chat',
+
+  payoutSelfManagedTitle: 'Datos de Pago (IBAN / Bizum / PayPal)',
+  payoutSelfManagedDesc: 'Introduce o actualiza tus datos de cobro para recibir tus comisiones. Eres el único responsable de la exactitud de estos datos.',
+  payoutSaveBtn: 'Guardar Datos de Pago',
+  payoutSavedSuccess: '¡Datos de pago guardados y registrados con éxito!',
+  payoutLastUpdatedLabel: 'Última modificación el',
+  payoutNotSetLabel: 'Aún no completado por el afiliado',
+  payoutEmptyError: 'Por favor, introduce tus datos de pago.',
+  payoutSelfFilledMasterBadge: 'Completado por el afiliado',
+  payoutMasterReadOnlyNote: 'Los datos de pago son introducidos exclusivamente por el propio afiliado en el Portal de Afiliados.',
+  payoutConfirmModalTitle: 'Confirma tus Datos de Pago',
+  payoutConfirmModalQuestion: '¿Estos datos son realmente correctos?',
+  payoutConfirmModalWarning: 'El pago de las comisiones se realizará exactamente con estos datos. Átrios no asume ninguna culpa ni responsabilidad si los datos son incorrectos.',
+  payoutConfirmModalCancel: 'Volver y Corregir',
+  payoutConfirmModalConfirm: 'Sí, Son Correctos — Guardar'
 };
 
 const frFR: AffiliateTranslationSet = {
@@ -787,7 +852,7 @@ const frFR: AffiliateTranslationSet = {
   markUnpaidBtn: 'Annuler Paiement',
   payAllPendingBtn: 'Tout Payer en Attente',
   paymentNotePlaceholder: 'Réf. virement / note (optionnel)',
-  saveCommissionSettingsBtn: 'Enregistrer Taux & RIB',
+  saveCommissionSettingsBtn: 'Enregistrer Taux (%)',
   commissionSavedFeedback: 'Paramètres de commission enregistrés !',
   paidOnLabel: 'Payée le',
   chatButton: 'Chat Support',
@@ -799,7 +864,22 @@ const frFR: AffiliateTranslationSet = {
   chatSupportTeam: 'Support Átrios',
   chatYou: 'Vous',
   chatTranslatedLabel: 'Traduit automatiquement',
-  chatAskQuestion: 'Poser une question'
+  chatAskQuestion: 'Poser une question',
+
+  payoutSelfManagedTitle: 'Coordonnées de Paiement (IBAN / PayPal)',
+  payoutSelfManagedDesc: 'Saisissez ou mettez à jour vos coordonnées bancaires pour recevoir vos commissions. Vous êtes seul responsable de leur exactitude.',
+  payoutSaveBtn: 'Enregistrer les Coordonnées',
+  payoutSavedSuccess: 'Coordonnées enregistrées et horodatées avec succès !',
+  payoutLastUpdatedLabel: 'Dernière modification le',
+  payoutNotSetLabel: 'Pas encore renseigné par l’affilié',
+  payoutEmptyError: 'Veuillez saisir vos coordonnées de paiement.',
+  payoutSelfFilledMasterBadge: 'Saisi par l’affilié',
+  payoutMasterReadOnlyNote: 'Les coordonnées de paiement sont saisies exclusivement par l’affilié depuis son Portail Affilié.',
+  payoutConfirmModalTitle: 'Confirmez vos Coordonnées de Paiement',
+  payoutConfirmModalQuestion: 'Ces informations sont-elles vraiment exactes ?',
+  payoutConfirmModalWarning: 'Le versement des commissions sera effectué uniquement vers ces coordonnées. Átrios décline toute responsabilité en cas d’erreur dans les données fournies.',
+  payoutConfirmModalCancel: 'Vérifier et Corriger',
+  payoutConfirmModalConfirm: 'Oui, Elles Sont Exactes — Enregistrer'
 };
 
 const itIT: AffiliateTranslationSet = {
@@ -941,7 +1021,7 @@ const itIT: AffiliateTranslationSet = {
   markUnpaidBtn: 'Annulla Pagamento',
   payAllPendingBtn: 'Paga Tutte in Sospeso',
   paymentNotePlaceholder: 'Rif. bonifico / nota (opzionale)',
-  saveCommissionSettingsBtn: 'Salva Percentuale e Dati',
+  saveCommissionSettingsBtn: 'Salva Percentuale (%)',
   commissionSavedFeedback: 'Impostazioni commissione salvate!',
   paidOnLabel: 'Pagata il',
   chatButton: 'Chat Supporto',
@@ -953,7 +1033,22 @@ const itIT: AffiliateTranslationSet = {
   chatSupportTeam: 'Supporto Átrios',
   chatYou: 'Tu',
   chatTranslatedLabel: 'Tradotto automaticamente',
-  chatAskQuestion: 'Chiedi in Chat'
+  chatAskQuestion: 'Chiedi in Chat',
+
+  payoutSelfManagedTitle: 'Dati di Pagamento (IBAN / PayPal)',
+  payoutSelfManagedDesc: 'Inserisci o aggiorna i tuoi dati per ricevere le commissioni. La correttezza dei dati inseriti è sotto la tua esclusiva responsabilità.',
+  payoutSaveBtn: 'Salva Dati di Pagamento',
+  payoutSavedSuccess: 'Dati di pagamento salvati e registrati con successo!',
+  payoutLastUpdatedLabel: 'Ultima modifica il',
+  payoutNotSetLabel: 'Non ancora compilato dall’affiliato',
+  payoutEmptyError: 'Inserisci i tuoi dati di pagamento.',
+  payoutSelfFilledMasterBadge: 'Compilato dall’affiliato',
+  payoutMasterReadOnlyNote: 'I dati di pagamento vengono inseriti esclusivamente dall’affiliato nel proprio Portale Affiliati.',
+  payoutConfirmModalTitle: 'Conferma i Dati di Pagamento',
+  payoutConfirmModalQuestion: 'Questi dati sono davvero corretti?',
+  payoutConfirmModalWarning: 'Il pagamento delle commissioni verrà effettuato esattamente con questi dati. Átrios non si assume alcuna colpa o responsabilità in caso di dati errati.',
+  payoutConfirmModalCancel: 'Rivedi e Correggi',
+  payoutConfirmModalConfirm: 'Sì, Sono Corretti — Salva'
 };
 
 const ruRU: AffiliateTranslationSet = {
@@ -1095,7 +1190,7 @@ const ruRU: AffiliateTranslationSet = {
   markUnpaidBtn: 'Отменить выплату',
   payAllPendingBtn: 'Выплатить все ожидающие',
   paymentNotePlaceholder: 'Номер перевода / заметка (необяз.)',
-  saveCommissionSettingsBtn: 'Сохранить ставку и реквизиты',
+  saveCommissionSettingsBtn: 'Сохранить ставку (%)',
   commissionSavedFeedback: 'Настройки комиссии сохранены!',
   paidOnLabel: 'Выплачено',
   chatButton: 'Чат поддержки',
@@ -1107,7 +1202,22 @@ const ruRU: AffiliateTranslationSet = {
   chatSupportTeam: 'Поддержка Átrios',
   chatYou: 'Вы',
   chatTranslatedLabel: 'Автоматический перевод',
-  chatAskQuestion: 'Задать вопрос в чате'
+  chatAskQuestion: 'Задать вопрос в чате',
+
+  payoutSelfManagedTitle: 'Реквизиты выплаты (IBAN / карта / PayPal)',
+  payoutSelfManagedDesc: 'Укажите или обновите реквизиты для получения комиссий. Вы несёте полную ответственность за их точность.',
+  payoutSaveBtn: 'Сохранить реквизиты',
+  payoutSavedSuccess: 'Реквизиты сохранены и зафиксированы по времени!',
+  payoutLastUpdatedLabel: 'Последнее изменение',
+  payoutNotSetLabel: 'Ещё не заполнено партнёром',
+  payoutEmptyError: 'Пожалуйста, введите реквизиты выплаты.',
+  payoutSelfFilledMasterBadge: 'Заполнено партнёром',
+  payoutMasterReadOnlyNote: 'Реквизиты выплаты заполняются исключительно самим партнёром в личном кабинете.',
+  payoutConfirmModalTitle: 'Подтвердите реквизиты выплаты',
+  payoutConfirmModalQuestion: 'Эти реквизиты действительно указаны верно?',
+  payoutConfirmModalWarning: 'Выплата комиссий будет производиться строго по этим реквизитам. Átrios не несёт ответственности, если указанные данные ошибочны.',
+  payoutConfirmModalCancel: 'Проверить и исправить',
+  payoutConfirmModalConfirm: 'Да, всё верно — Сохранить'
 };
 
 const hiIN: AffiliateTranslationSet = {
@@ -1249,7 +1359,7 @@ const hiIN: AffiliateTranslationSet = {
   markUnpaidBtn: 'भुगतान रद्द करें',
   payAllPendingBtn: 'सभी लंबित भुगतान करें',
   paymentNotePlaceholder: 'ट्रांसफर संदर्भ / नोट (वैकल्पिक)',
-  saveCommissionSettingsBtn: 'दर और विवरण सहेजें',
+  saveCommissionSettingsBtn: 'कमीशन दर सहेजें (%)',
   commissionSavedFeedback: 'कमीशन विवरण सहेजे गए!',
   paidOnLabel: 'भुगतान तिथि',
   chatButton: 'सहायता चैट',
@@ -1261,7 +1371,22 @@ const hiIN: AffiliateTranslationSet = {
   chatSupportTeam: 'Átrios सहायता',
   chatYou: 'आप',
   chatTranslatedLabel: 'स्वचालित अनुवाद',
-  chatAskQuestion: 'चैट पर पूछें'
+  chatAskQuestion: 'चैट पर पूछें',
+
+  payoutSelfManagedTitle: 'भुगतान विवरण (IBAN / UPI / बैंक)',
+  payoutSelfManagedDesc: 'कमीशन प्राप्त करने के लिए नीचे अपना भुगतान विवरण दर्ज करें। इन विवरणों की सटीकता की पूरी ज़िम्मेदारी आपकी होगी।',
+  payoutSaveBtn: 'भुगतान विवरण सहेजें',
+  payoutSavedSuccess: 'भुगतान विवरण सफलतापूर्वक सहेजे और दर्ज किए गए!',
+  payoutLastUpdatedLabel: 'अंतिम बदलाव',
+  payoutNotSetLabel: 'एफिलिएट द्वारा अभी तक नहीं भरा गया',
+  payoutEmptyError: 'कृपया अपना भुगतान विवरण दर्ज करें।',
+  payoutSelfFilledMasterBadge: 'एफिलिएट द्वारा भरा गया',
+  payoutMasterReadOnlyNote: 'भुगतान विवरण केवल स्वयं एफिलिएट द्वारा एफिलिएट पोर्टल में भरे जाते हैं।',
+  payoutConfirmModalTitle: 'अपने भुगतान विवरण की पुष्टि करें',
+  payoutConfirmModalQuestion: 'क्या नीचे दिए गए भुगतान विवरण वास्तव में सही हैं?',
+  payoutConfirmModalWarning: 'कमीशन का भुगतान इन्हीं विवरणों के आधार पर किया जाएगा। विवरण गलत होने पर Átrios की कोई ज़िम्मेदारी नहीं होगी।',
+  payoutConfirmModalCancel: 'जांचें और सुधारें',
+  payoutConfirmModalConfirm: 'हाँ, विवरण सही हैं — सहेजें'
 };
 
 const bnBD: AffiliateTranslationSet = {
@@ -1403,7 +1528,7 @@ const bnBD: AffiliateTranslationSet = {
   markUnpaidBtn: 'পেমেন্ট বাতিল করুন',
   payAllPendingBtn: 'সব বকেয়া পরিশোধ করুন',
   paymentNotePlaceholder: 'ট্রান্সফার রেফারেন্স / নোট (ঐচ্ছিক)',
-  saveCommissionSettingsBtn: 'হার ও তথ্য সংরক্ষণ করুন',
+  saveCommissionSettingsBtn: 'কমিশনের হার সংরক্ষণ করুন (%)',
   commissionSavedFeedback: 'কমিশন তথ্য সংরক্ষিত হয়েছে!',
   paidOnLabel: 'পরিশোধের তারিখ',
   chatButton: 'সাপোর্ট চ্যাট',
@@ -1415,7 +1540,22 @@ const bnBD: AffiliateTranslationSet = {
   chatSupportTeam: 'Átrios সাপোর্ট',
   chatYou: 'আপনি',
   chatTranslatedLabel: 'স্বয়ংক্রিয়ভাবে অনূদিত',
-  chatAskQuestion: 'চ্যাটে জিজ্ঞাসা করুন'
+  chatAskQuestion: 'চ্যাটে জিজ্ঞাসা করুন',
+
+  payoutSelfManagedTitle: 'পেমেন্ট তথ্য (IBAN / বিকাশ / ব্যাংক)',
+  payoutSelfManagedDesc: 'কমিশন পেতে নিচে আপনার পেমেন্ট তথ্য লিখুন বা আপডেট করুন। এই তথ্যের সঠিকতার সম্পূর্ণ দায়ভার আপনার।',
+  payoutSaveBtn: 'পেমেন্ট তথ্য সংরক্ষণ করুন',
+  payoutSavedSuccess: 'পেমেন্ট তথ্য সফলভাবে সংরক্ষিত ও নথিভুক্ত হয়েছে!',
+  payoutLastUpdatedLabel: 'সর্বশেষ পরিবর্তনের সময়',
+  payoutNotSetLabel: 'অ্যাফিলিয়েট এখনো পূরণ করেননি',
+  payoutEmptyError: 'অনুগ্রহ করে আপনার পেমেন্ট তথ্য লিখুন।',
+  payoutSelfFilledMasterBadge: 'অ্যাফিলিয়েট কর্তৃক পূরণকৃত',
+  payoutMasterReadOnlyNote: 'পেমেন্ট তথ্য কেবল অ্যাফিলিয়েট নিজেই অ্যাফিলিয়েট পোর্টাল থেকে পূরণ করেন।',
+  payoutConfirmModalTitle: 'পেমেন্ট তথ্য নিশ্চিত করুন',
+  payoutConfirmModalQuestion: 'নিচের পেমেন্ট তথ্যগুলো কি আসলেই সঠিক?',
+  payoutConfirmModalWarning: 'এই তথ্য ব্যবহার করেই কমিশন পরিশোধ করা হবে। তথ্য ভুল হলে Átrios কোনো দায়ভার গ্রহণ করবে না।',
+  payoutConfirmModalCancel: 'ফিরে গিয়ে ঠিক করুন',
+  payoutConfirmModalConfirm: 'হ্যাঁ, তথ্য সঠিক — সংরক্ষণ করুন'
 };
 
 export const affiliateTranslations: Record<Locale, AffiliateTranslationSet> = {
