@@ -1,10 +1,20 @@
 import { Locale } from '../translations';
 
-export type SupplyLangShort = 'pt' | 'en' | 'es' | 'fr' | 'it' | 'ru' | 'hi' | 'bn';
+export type SupplyLangShort = 'pt' | 'en' | 'es' | 'fr' | 'it' | 'ru' | 'hi' | 'bn' | 'de' | 'nl';
 
 function getShortLang(locale: Locale | string): SupplyLangShort {
   const short = (locale || 'pt-PT').split('-')[0].toLowerCase();
-  if (short === 'en' || short === 'es' || short === 'fr' || short === 'it' || short === 'ru' || short === 'hi' || short === 'bn') {
+  if (
+    short === 'en' ||
+    short === 'es' ||
+    short === 'fr' ||
+    short === 'it' ||
+    short === 'ru' ||
+    short === 'hi' ||
+    short === 'bn' ||
+    short === 'de' ||
+    short === 'nl'
+  ) {
     return short;
   }
   return 'pt';
@@ -36,7 +46,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Cemento CP-II',
       ru: 'Цемент CP-II',
       hi: 'सीमेंट CP-II',
-      bn: 'সিমেন্ট CP-II'
+      bn: 'সিমেন্ট CP-II',
+      de: 'Portlandzement CP-II',
+      nl: 'Portlandcement CP-II'
     }
   },
   {
@@ -54,7 +66,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Sabbia Media Lavata',
       ru: 'Мытый средний песок',
       hi: 'धुली हुई मध्यम रेत',
-      bn: 'ধোয়া মাঝারি বালি'
+      bn: 'ধোয়া মাঝারি বালি',
+      de: 'Gewaschener Mittelsand',
+      nl: 'Gewassen middelgrof zand'
     }
   },
   {
@@ -72,7 +86,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Ghiaia Spezzata nº 1',
       ru: 'Щебень фр. № 1',
       hi: 'गिट्टी (बजरी) नं. 1',
-      bn: 'ভাঙা পাথর নং ১'
+      bn: 'ভাঙা পাথর নং ১',
+      de: 'Schotter / Splitt Nr. 1',
+      nl: 'Gebroken grind nr. 1'
     }
   },
   {
@@ -90,7 +106,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Malta Adesiva AC-III',
       ru: 'Клеевой раствор AC-III',
       hi: 'मोर्टार / गारा AC-III',
-      bn: 'মর্টার অ্যাডহেসিভ AC-III'
+      bn: 'মর্টার অ্যাডহেসিভ AC-III',
+      de: 'Flex-Fliesenkleber AC-III',
+      nl: 'Tegellijmmortel AC-III'
     }
   },
   {
@@ -108,7 +126,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Mattone / Blocco Ceramico',
       ru: 'Кирпич / Керамический блок',
       hi: 'ईंट / सिरेमिक ब्लॉक',
-      bn: 'ইট / সিরামিক ব্লক'
+      bn: 'ইট / সিরামিক ব্লক',
+      de: 'Ziegelstein / Hohlblockstein',
+      nl: 'Keramische baksteen / bouwblok'
     }
   },
   {
@@ -126,7 +146,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Ferro / Acciaio CA-50 8mm',
       ru: 'Арматура CA-50 8мм',
       hi: 'सरिया / स्टील रॉड CA-50 8mm',
-      bn: 'রড / স্টিল CA-50 ৮মিমি'
+      bn: 'রড / স্টিল CA-50 ৮মিমি',
+      de: 'Bewehrungsstahl CA-50 8mm',
+      nl: 'Wapeningsstaal CA-50 8mm'
     }
   },
   {
@@ -144,7 +166,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Pittura Acrilica Opaca',
       ru: 'Матовая акриловая краска',
       hi: 'मैट ऐक्रेलिक पेंट',
-      bn: 'ম্যাট অ্যাক্রিলিক পেইন্ট'
+      bn: 'ম্যাট অ্যাক্রিলিক পেইন্ট',
+      de: 'Matte Acrylfarbe',
+      nl: 'Matte acrylverf'
     }
   },
   {
@@ -162,7 +186,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Tubo PVC 100mm',
       ru: 'Труба ПВХ 100мм',
       hi: 'पीवीसी पाइप 100mm',
-      bn: 'পিভিসি পাইপ ১০০মিমি'
+      bn: 'পিভিসি পাইপ ১০০মিমি',
+      de: 'PVC-Rohr 100mm',
+      nl: 'PVC-buis 100mm'
     }
   },
   {
@@ -180,7 +206,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Tubo Scarico PVC 100mm',
       ru: 'Канализационная труба ПВХ 100мм',
       hi: 'पीवीसी सीवर पाइप 100mm',
-      bn: 'পিভিসি ড্রেন পাইপ ১০০মিমি'
+      bn: 'পিভিসি ড্রেন পাইপ ১০০মিমি',
+      de: 'PVC-Abflussrohr 100mm',
+      nl: 'PVC-rioolbuis 100mm'
     }
   },
   {
@@ -198,7 +226,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Nastro Teflon 18mm',
       ru: 'Лента ФУМ 18мм',
       hi: 'टेफ्लॉन सील टेप 18mm',
-      bn: 'টেফলন থ্রেড টেপ ১৮মিমি'
+      bn: 'টেফলন থ্রেড টেপ ১৮মিমি',
+      de: 'PTFE-Dichtband 18mm',
+      nl: 'PTFE-afdichtingstape 18mm'
     }
   },
   {
@@ -216,7 +246,9 @@ export const COMMON_SUPPLY_PRESETS: SupplyPreset[] = [
       it: 'Chiodi in Acciaio c/ Testa',
       ru: 'Стальные гвозди со шляпкой',
       hi: 'सिर वाली स्टील की कीलें',
-      bn: 'মাথাওয়ালা স্টিলের পেরেক'
+      bn: 'মাথাওয়ালা স্টিলের পেরেক',
+      de: 'Stahlnägel mit Kopf',
+      nl: 'Stalen spijkers met kop'
     }
   }
 ];
@@ -248,12 +280,12 @@ export interface SupplyUnitDef {
 export const SUPPLY_UNITS: SupplyUnitDef[] = [
   {
     value: 'sacos',
-    short: { pt: 'sacos', en: 'bags', es: 'sacos', fr: 'sacs', it: 'sacchi', ru: 'мешков', hi: 'बैग', bn: 'বস্তা' },
-    long: { pt: 'sacos', en: 'bags', es: 'sacos', fr: 'sacs', it: 'sacchi', ru: 'мешков', hi: 'बैग / बोरी', bn: 'বস্তা' }
+    short: { pt: 'sacos', en: 'bags', es: 'sacos', fr: 'sacs', it: 'sacchi', ru: 'мешков', hi: 'बैग', bn: 'বস্তা', de: 'Säcke', nl: 'zakken' },
+    long: { pt: 'sacos', en: 'bags', es: 'sacos', fr: 'sacs', it: 'sacchi', ru: 'мешков', hi: 'बैग / बोरी', bn: 'বস্তা', de: 'Säcke', nl: 'zakken' }
   },
   {
     value: 'm³',
-    short: { pt: 'm³', en: 'm³', es: 'm³', fr: 'm³', it: 'm³', ru: 'м³', hi: 'm³', bn: 'm³' },
+    short: { pt: 'm³', en: 'm³', es: 'm³', fr: 'm³', it: 'm³', ru: 'м³', hi: 'm³', bn: 'm³', de: 'm³', nl: 'm³' },
     long: {
       pt: 'm³ (metros cúbicos)',
       en: 'm³ (cubic meters)',
@@ -262,22 +294,24 @@ export const SUPPLY_UNITS: SupplyUnitDef[] = [
       it: 'm³ (metri cubi)',
       ru: 'м³ (куб. метры)',
       hi: 'm³ (घन मीटर)',
-      bn: 'm³ (ঘন মিটার)'
+      bn: 'm³ (ঘন মিটার)',
+      de: 'm³ (Kubikmeter)',
+      nl: 'm³ (kubieke meter)'
     }
   },
   {
     value: 'kg',
-    short: { pt: 'kg', en: 'kg', es: 'kg', fr: 'kg', it: 'kg', ru: 'кг', hi: 'किग्रा', bn: 'কেজি' },
-    long: { pt: 'kg', en: 'kg', es: 'kg', fr: 'kg', it: 'kg', ru: 'кг', hi: 'किग्रा (kg)', bn: 'কেজি (kg)' }
+    short: { pt: 'kg', en: 'kg', es: 'kg', fr: 'kg', it: 'kg', ru: 'кг', hi: 'किग्रा', bn: 'কেজি', de: 'kg', nl: 'kg' },
+    long: { pt: 'kg', en: 'kg', es: 'kg', fr: 'kg', it: 'kg', ru: 'кг', hi: 'किग्रा (kg)', bn: 'কেজি (kg)', de: 'kg', nl: 'kg' }
   },
   {
     value: 'ton',
-    short: { pt: 'ton', en: 'tons', es: 'ton', fr: 'tonnes', it: 'ton', ru: 'тонн', hi: 'टन', bn: 'টন' },
-    long: { pt: 'toneladas', en: 'tons', es: 'toneladas', fr: 'tonnes', it: 'tonnellate', ru: 'тонны', hi: 'टन', bn: 'টন' }
+    short: { pt: 'ton', en: 'tons', es: 'ton', fr: 'tonnes', it: 'ton', ru: 'тонн', hi: 'टन', bn: 'টন', de: 't', nl: 'ton' },
+    long: { pt: 'toneladas', en: 'tons', es: 'toneladas', fr: 'tonnes', it: 'tonnellate', ru: 'тонны', hi: 'टन', bn: 'টন', de: 'Tonnen', nl: 'ton' }
   },
   {
     value: 'un',
-    short: { pt: 'un', en: 'pcs', es: 'ud', fr: 'u.', it: 'pz', ru: 'шт.', hi: 'नग', bn: 'টি' },
+    short: { pt: 'un', en: 'pcs', es: 'ud', fr: 'u.', it: 'pz', ru: 'шт.', hi: 'नग', bn: 'টি', de: 'Stk.', nl: 'st.' },
     long: {
       pt: 'un (unidades)',
       en: 'pcs (units)',
@@ -286,43 +320,45 @@ export const SUPPLY_UNITS: SupplyUnitDef[] = [
       it: 'pz (unità)',
       ru: 'шт. (единицы)',
       hi: 'नग (इकाइयाँ)',
-      bn: 'টি (একক)'
+      bn: 'টি (একক)',
+      de: 'Stk. (Einheiten)',
+      nl: 'st. (stuks)'
     }
   },
   {
     value: 'barras',
-    short: { pt: 'barras', en: 'bars', es: 'barras', fr: 'barres', it: 'barre', ru: 'шт. (прут.)', hi: 'रॉड/पाइप', bn: 'রড/পাইপ' },
-    long: { pt: 'barras', en: 'bars / lengths', es: 'barras', fr: 'barres', it: 'barre', ru: 'прутки / трубы', hi: 'रॉड / पाइप', bn: 'রড / পাইপ' }
+    short: { pt: 'barras', en: 'bars', es: 'barras', fr: 'barres', it: 'barre', ru: 'шт. (прут.)', hi: 'रॉड/पाइप', bn: 'রড/পাইপ', de: 'Stangen', nl: 'staven' },
+    long: { pt: 'barras', en: 'bars / lengths', es: 'barras', fr: 'barres', it: 'barre', ru: 'прутки / трубы', hi: 'रॉड / पाइप', bn: 'রড / পাইপ', de: 'Stangen / Längen', nl: 'staven / lengtes' }
   },
   {
     value: 'barras 6m',
-    short: { pt: 'barras 6m', en: '6m pipes', es: 'barras 6m', fr: 'barres 6m', it: 'barre 6m', ru: 'трубы 6м', hi: '6m पाइप', bn: '৬মি পাইপ' },
-    long: { pt: 'barras 6m', en: '6m lengths', es: 'barras 6m', fr: 'barres 6m', it: 'barre 6m', ru: 'трубы 6м', hi: '6m पाइप', bn: '৬মি পাইপ' }
+    short: { pt: 'barras 6m', en: '6m pipes', es: 'barras 6m', fr: 'barres 6m', it: 'barre 6m', ru: 'трубы 6м', hi: '6m पाइप', bn: '৬মি পাইপ', de: '6m-Rohre', nl: '6m buizen' },
+    long: { pt: 'barras 6m', en: '6m lengths', es: 'barras 6m', fr: 'barres 6m', it: 'barre 6m', ru: 'трубы 6м', hi: '6m पाइप', bn: '৬মি পাইপ', de: '6m-Stangen', nl: '6m lengtes' }
   },
   {
     value: 'latas 18L',
-    short: { pt: 'latas 18L', en: '18L cans', es: 'latas 18L', fr: 'pots 18L', it: 'latte 18L', ru: 'банки 18л', hi: '18L डिब्बे', bn: '১৮লি টিন' },
-    long: { pt: 'latas 18L', en: '18L buckets/cans', es: 'latas 18L', fr: 'pots 18L', it: 'latte 18L', ru: 'банки 18л', hi: '18L बाल्टी/डिब्बे', bn: '১৮লি টিন/বালতি' }
+    short: { pt: 'latas 18L', en: '18L cans', es: 'latas 18L', fr: 'pots 18L', it: 'latte 18L', ru: 'банки 18л', hi: '18L डिब्बे', bn: '১৮লি টিন', de: '18L-Eimer', nl: '18L blikken' },
+    long: { pt: 'latas 18L', en: '18L buckets/cans', es: 'latas 18L', fr: 'pots 18L', it: 'latte 18L', ru: 'банки 18л', hi: '18L बाल्टी/डिब्बे', bn: '১৮লি টিন/বালতি', de: '18L-Eimer / Gebinde', nl: '18L emmers / blikken' }
   },
   {
     value: 'galões 3.6L',
-    short: { pt: 'galões 3.6L', en: '3.6L cans', es: 'galones 3.6L', fr: 'pots 3,6L', it: 'latte 3,6L', ru: 'банки 3.6л', hi: '3.6L डिब्बे', bn: '৩.৬লি টিন' },
-    long: { pt: 'galões 3.6L', en: '3.6L gallons', es: 'galones 3.6L', fr: 'pots 3,6L', it: 'latte 3,6L', ru: 'банки 3.6л', hi: '3.6L गैलन', bn: '৩.৬লি গ্যালন' }
+    short: { pt: 'galões 3.6L', en: '3.6L cans', es: 'galones 3.6L', fr: 'pots 3,6L', it: 'latte 3,6L', ru: 'банки 3.6л', hi: '3.6L डिब्बे', bn: '৩.৬লি টিন', de: '3,6L-Dosen', nl: '3,6L blikken' },
+    long: { pt: 'galões 3.6L', en: '3.6L gallons', es: 'galones 3.6L', fr: 'pots 3,6L', it: 'latte 3,6L', ru: 'банки 3.6л', hi: '3.6L गैलन', bn: '৩.৬লি গ্যালন', de: '3,6L-Kanister', nl: '3,6L kannen' }
   },
   {
     value: 'metros',
-    short: { pt: 'metros', en: 'meters', es: 'metros', fr: 'mètres', it: 'metri', ru: 'метров', hi: 'मीटर', bn: 'মিটার' },
-    long: { pt: 'metros (m)', en: 'meters (m)', es: 'metros (m)', fr: 'mètres (m)', it: 'metri (m)', ru: 'метры (м)', hi: 'मीटर (m)', bn: 'মিটার (m)' }
+    short: { pt: 'metros', en: 'meters', es: 'metros', fr: 'mètres', it: 'metri', ru: 'метров', hi: 'मीटर', bn: 'মিটার', de: 'Meter', nl: 'meter' },
+    long: { pt: 'metros (m)', en: 'meters (m)', es: 'metros (m)', fr: 'mètres (m)', it: 'metri (m)', ru: 'метры (м)', hi: 'मीटर (m)', bn: 'মিটার (m)', de: 'Meter (m)', nl: 'meter (m)' }
   },
   {
     value: 'caixas',
-    short: { pt: 'caixas', en: 'boxes', es: 'cajas', fr: 'boîtes', it: 'scatole', ru: 'коробок', hi: 'डिब्बे', bn: 'বক্স' },
-    long: { pt: 'caixas', en: 'boxes', es: 'cajas', fr: 'boîtes', it: 'scatole', ru: 'коробки', hi: 'बॉक्स / डिब्बे', bn: 'বক্স' }
+    short: { pt: 'caixas', en: 'boxes', es: 'cajas', fr: 'boîtes', it: 'scatole', ru: 'коробок', hi: 'डिब्बे', bn: 'বক্স', de: 'Kartons', nl: 'dozen' },
+    long: { pt: 'caixas', en: 'boxes', es: 'cajas', fr: 'boîtes', it: 'scatole', ru: 'коробки', hi: 'बॉक्स / डिब्बे', bn: 'বক্স', de: 'Kartons / Kisten', nl: 'dozen' }
   },
   {
     value: 'rolo',
-    short: { pt: 'rolo', en: 'roll', es: 'rollo', fr: 'rouleau', it: 'rotolo', ru: 'рулон', hi: 'रोल', bn: 'রোল' },
-    long: { pt: 'rolo', en: 'roll', es: 'rollo', fr: 'rouleau', it: 'rotolo', ru: 'рулон', hi: 'रोल', bn: 'রোল' }
+    short: { pt: 'rolo', en: 'roll', es: 'rollo', fr: 'rouleau', it: 'rotolo', ru: 'рулон', hi: 'रोल', bn: 'রোল', de: 'Rolle', nl: 'rol' },
+    long: { pt: 'rolo', en: 'roll', es: 'rollo', fr: 'rouleau', it: 'rotolo', ru: 'рулон', hi: 'रोल', bn: 'রোল', de: 'Rolle', nl: 'rol' }
   }
 ];
 
@@ -969,6 +1005,146 @@ export function getSupplyUiStrings(locale: Locale): SupplyUiStrings {
         printColNotes: 'মন্তব্য',
         printTotalEstRow: 'মোট আনুমানিক উপকরণ খরচ:',
         printFooter: 'ÁTRIOS দ্বারা তৈরি - নির্মাণ ও হিসাব ব্যবস্থাপক'
+      };
+    case 'de':
+      return {
+        modalTitle: 'Einkaufs- & Materialliste',
+        siteBadge: 'Baustelle',
+        shareWhatsappTooltip: 'Formatierte Liste per WhatsApp teilen',
+        copiedBtn: 'Kopiert!',
+        printTooltip: 'Einkaufsliste drucken',
+        printBtn: 'Drucken',
+        totalItems: 'Positionen gesamt',
+        toBuy: 'Zu kaufen',
+        alreadyBought: 'Bereits gekauft',
+        estCost: 'Gesch. Kosten',
+        progressTitle: 'Einkaufsfortschritt',
+        progressDone: (pct) => `${pct}% abgeschlossen`,
+        quickInsertTitle: 'Häufiges Material schnell einfügen (1 Klick):',
+        addCustomMaterialBtn: 'Eigenes Material zur Liste hinzufügen',
+        editFormTitle: 'Material in Liste bearbeiten',
+        newFormTitle: 'Neues Material / Bedarf',
+        cancelBtn: 'Abbrechen',
+        materialNameLabel: 'Name des Materials / Bedarfs *',
+        materialNamePlaceholder: 'Z. B. Zement, Mittelsand, Schotter...',
+        quantityLabel: 'Menge *',
+        unitLabel: 'Einheit',
+        estUnitPriceLabel: (symbol) => `Gesch. Stückpreis (${symbol})`,
+        estPricePlaceholder: 'Optional (z. B. 35.00)',
+        notesVendorLabel: 'Hinweis / Empfohlener Lieferant',
+        notesPlaceholder: 'Z. B. Bei Händler X kaufen, Typ CP-II',
+        saveChangesBtn: 'Änderungen speichern',
+        addToListBtn: 'Zur Liste hinzufügen',
+        listSectionTitle: (count) => `Einkaufslisten-Positionen (${count})`,
+        emptyTitle: 'Noch kein Material hinzugefügt.',
+        emptyDesc: 'Klicken Sie auf die Schnellauswahl oben oder auf "Hinzufügen", um Sand, Schotter, Zement, Ziegel und weitere benötigte Baustoffe aufzulisten.',
+        markPendingTitle: 'Als ausstehend markieren',
+        markBoughtTitle: 'Als bereits gekauft markieren',
+        boughtBadge: 'Gekauft',
+        estPricePrefix: 'Gesch. Preis:',
+        notesPrefix: 'Notiz:',
+        editTooltip: 'Material bearbeiten',
+        removeTooltip: 'Material entfernen',
+        footerPending: (pending, total) => `Noch ${pending} von ${total} Materialien zu kaufen.`,
+        footerAllBought: 'Alle Materialien wurden bereits gekauft!',
+        footerNone: 'Keine Materialien in der Liste.',
+        closeBtn: 'Schließen',
+        materialShortLabel: 'Material',
+        quantityShortLabel: 'Menge',
+        notesMobileLabel: 'Notizen / Händler',
+        notesMobilePlaceholder: 'Optional...',
+        waHeader: '📋 *EINKAUFS- & MATERIALLISTE*',
+        waClientLabel: 'Baustelle/Kunde',
+        waLocationLabel: 'Standort',
+        waDateLabel: 'Datum',
+        waToBuyHeader: (count) => `⏳ *ZU KAUFEN (${count}):*`,
+        waBoughtHeader: (count) => `✅ *GEKAUFT (${count}):*`,
+        waTotalEstLabel: 'Geschätzte Gesamtkosten',
+        waUnnamed: 'Unbenannt',
+        waFooter: '_Erstellt über ÁTRIOS Verwaltung_',
+        printTitle: 'Baustellen Einkaufs- & Materialliste',
+        printClientOrder: 'Kunde / Auftrag',
+        printRef: 'Nr.',
+        printLocation: 'Standort',
+        printNotSpecified: 'Nicht angegeben',
+        printDate: 'Datum',
+        printColStatus: 'Status',
+        printColMaterial: 'Material / Bedarf',
+        printColQty: 'Menge',
+        printColEstCost: 'Gesch. Kosten',
+        printColNotes: 'Notizen',
+        printTotalEstRow: 'GESCHÄTZTE MATERIALKOSTEN GESAMT:',
+        printFooter: 'Erstellt über ÁTRIOS - Bau- & Angebotsverwaltung'
+      };
+    case 'nl':
+      return {
+        modalTitle: 'Inkoop- & Materiaallijst',
+        siteBadge: 'Project',
+        shareWhatsappTooltip: 'Opgemaakte lijst delen via WhatsApp',
+        copiedBtn: 'Gekopieerd!',
+        printTooltip: 'Inkooplijst afdrukken',
+        printBtn: 'Afdrukken',
+        totalItems: 'Totaal artikelen',
+        toBuy: 'Nog te kopen',
+        alreadyBought: 'Al gekocht',
+        estCost: 'Gesch. kosten',
+        progressTitle: 'Inkoopvoortgang',
+        progressDone: (pct) => `${pct}% voltooid`,
+        quickInsertTitle: 'Veelgebruikt materiaal snel invoegen (1 klik):',
+        addCustomMaterialBtn: 'Aangepast materiaal aan lijst toevoegen',
+        editFormTitle: 'Materiaal in lijst bewerken',
+        newFormTitle: 'Nieuw materiaal / benodigdheid',
+        cancelBtn: 'Annuleren',
+        materialNameLabel: 'Naam van materiaal / benodigdheid *',
+        materialNamePlaceholder: 'Bijv. Cement, Zand, Grind...',
+        quantityLabel: 'Aantal *',
+        unitLabel: 'Eenheid',
+        estUnitPriceLabel: (symbol) => `Gesch. eenheidsprijs (${symbol})`,
+        estPricePlaceholder: 'Optioneel (bijv. 35.00)',
+        notesVendorLabel: 'Opmerking / Aanbevolen leverancier',
+        notesPlaceholder: 'Bijv. Kopen bij winkel X, Type CP-II',
+        saveChangesBtn: 'Wijzigingen opslaan',
+        addToListBtn: 'Toevoegen aan lijst',
+        listSectionTitle: (count) => `Artikelen op inkooplijst (${count})`,
+        emptyTitle: 'Nog geen materiaal toegevoegd.',
+        emptyDesc: 'Klik op de sneltoetsen hierboven of op toevoegen om zand, grind, cement, bakstenen en andere benodigde materialen te noteren.',
+        markPendingTitle: 'Markeren als in afwachting',
+        markBoughtTitle: 'Markeren als al gekocht',
+        boughtBadge: 'Gekocht',
+        estPricePrefix: 'Gesch. prijs:',
+        notesPrefix: 'Opm.:',
+        editTooltip: 'Materiaal bewerken',
+        removeTooltip: 'Materiaal verwijderen',
+        footerPending: (pending, total) => `Nog ${pending} van ${total} materialen te kopen.`,
+        footerAllBought: 'Alle materialen zijn al gekocht!',
+        footerNone: 'Geen materialen in de lijst.',
+        closeBtn: 'Sluiten',
+        materialShortLabel: 'Materiaal',
+        quantityShortLabel: 'Aantal',
+        notesMobileLabel: 'Opmerkingen / Winkel',
+        notesMobilePlaceholder: 'Optioneel...',
+        waHeader: '📋 *INKOOP- & MATERIAALLIJST*',
+        waClientLabel: 'Project/Klant',
+        waLocationLabel: 'Locatie',
+        waDateLabel: 'Datum',
+        waToBuyHeader: (count) => `⏳ *NOG TE KOPEN (${count}):*`,
+        waBoughtHeader: (count) => `✅ *GEKOCHT (${count}):*`,
+        waTotalEstLabel: 'Geschatte totaalkosten',
+        waUnnamed: 'Naamloos',
+        waFooter: '_Gemaakt via ÁTRIOS Beheer_',
+        printTitle: 'Project Inkoop- & Materiaallijst',
+        printClientOrder: 'Klant / Opdracht',
+        printRef: 'Nr.',
+        printLocation: 'Locatie',
+        printNotSpecified: 'Niet opgegeven',
+        printDate: 'Datum',
+        printColStatus: 'Status',
+        printColMaterial: 'Materiaal / Benodigdheid',
+        printColQty: 'Aantal',
+        printColEstCost: 'Gesch. kosten',
+        printColNotes: 'Opmerkingen',
+        printTotalEstRow: 'GESCHATTE TOTALE MATERIAALKOSTEN:',
+        printFooter: 'Gemaakt via ÁTRIOS - Bouw- & Offertebeheer'
       };
   }
 }

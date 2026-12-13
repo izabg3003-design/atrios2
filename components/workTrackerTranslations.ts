@@ -1,4 +1,5 @@
 import { Locale } from '../translations';
+import { buildExtraWorkTrackerTranslations, buildExtraWorkerPortalTranslations } from './workTrackerExtraLocales';
 
 export interface WorkTimeTrackerTranslation {
   title: string;
@@ -1304,7 +1305,12 @@ export const workTrackerTranslations: Record<Locale, WorkTimeTrackerTranslation>
     workerLimitMonthlyPlan: "মাসিক প্ল্যান (৩ জন কর্মী পর্যন্ত)",
     workerLimitAnnualPlan: "বার্ষিক প্ল্যান (১৫ জন কর্মী পর্যন্ত)"
   }
-};
+} as unknown as Record<Locale, WorkTimeTrackerTranslation>;
+
+const extraWorkTracker = buildExtraWorkTrackerTranslations(workTrackerTranslations['en-US']);
+workTrackerTranslations['en-GB'] = extraWorkTracker['en-GB'];
+workTrackerTranslations['de-DE'] = extraWorkTracker['de-DE'];
+workTrackerTranslations['nl-NL'] = extraWorkTracker['nl-NL'];
 
 export const workerPortalTranslations: Record<Locale, WorkerPortalTranslation> = {
   'pt-PT': {
@@ -1766,4 +1772,9 @@ export const workerPortalTranslations: Record<Locale, WorkerPortalTranslation> =
     errorUnidentifiedWorker: "কর্মীর তথ্য চিহ্নিত করা যায়নি।",
     errorSubmitFailed: "হাজিরা জমা দেওয়া সম্ভব হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।"
   }
-};
+} as unknown as Record<Locale, WorkerPortalTranslation>;
+
+const extraWorkerPortal = buildExtraWorkerPortalTranslations(workerPortalTranslations['en-US']);
+workerPortalTranslations['en-GB'] = extraWorkerPortal['en-GB'];
+workerPortalTranslations['de-DE'] = extraWorkerPortal['de-DE'];
+workerPortalTranslations['nl-NL'] = extraWorkerPortal['nl-NL'];

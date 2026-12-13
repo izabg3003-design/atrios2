@@ -88,6 +88,27 @@ const CHAT_NOTIFY_I18N: Record<Locale, {
     enableBtn: 'অ্যালার্ট চালু করুন',
     enabledTitle: 'Átrios সাপোর্ট',
     enabledBody: 'সাপোর্ট নোটিফিকেশন চালু হয়েছে! আমরা উত্তর দিলে আপনাকে জানানো হবে। 📞'
+  },
+  'en-GB': {
+    bannerTitle: 'Receive Instant Support Alerts 🏗️',
+    bannerDesc: 'Enable notifications to receive real-time alerts when support replies.',
+    enableBtn: 'Enable Alerts',
+    enabledTitle: 'Átrios Support',
+    enabledBody: 'Support notifications enabled! You will be notified when we reply. 📞'
+  },
+  'de-DE': {
+    bannerTitle: 'Sofortige Support-Hinweise erhalten 🏗️',
+    bannerDesc: 'Aktivieren Sie Benachrichtigungen, um Antworten des Supports in Echtzeit zu erhalten.',
+    enableBtn: 'Hinweise aktivieren',
+    enabledTitle: 'Átrios Support',
+    enabledBody: 'Support-Benachrichtigungen aktiviert! Sie werden informiert, sobald wir antworten. 📞'
+  },
+  'nl-NL': {
+    bannerTitle: 'Directe supportmeldingen ontvangen 🏗️',
+    bannerDesc: 'Schakel meldingen in om realtime meldingen te ontvangen wanneer support antwoordt.',
+    enableBtn: 'Meldingen inschakelen',
+    enabledTitle: 'Átrios Support',
+    enabledBody: 'Supportmeldingen ingeschakeld! U krijgt bericht zodra wij antwoorden. 📞'
   }
 };
 

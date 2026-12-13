@@ -1,4 +1,6 @@
-export type Locale = 'pt-BR' | 'pt-PT' | 'fr-FR' | 'it-IT' | 'es-ES' | 'ru-RU' | 'hi-IN' | 'bn-BD' | 'en-US';
+import { buildExtraCoreTranslations, extraJobOffersTranslations } from './translationsExtraLocales';
+
+export type Locale = 'pt-BR' | 'pt-PT' | 'fr-FR' | 'it-IT' | 'es-ES' | 'ru-RU' | 'hi-IN' | 'bn-BD' | 'en-US' | 'en-GB' | 'de-DE' | 'nl-NL';
 
 export interface Translation {
   appName: string;
@@ -4457,10 +4459,15 @@ const bnBD: Translation = {
   pushSoundDisabled: "শব্দ বন্ধ",
 };
 
+const extraCoreTranslations = buildExtraCoreTranslations(enUS);
+
 export const translations: Record<Locale, Translation> = {
   'pt-BR': ptBR,
   'pt-PT': ptPT,
   'en-US': enUS,
+  'en-GB': extraCoreTranslations['en-GB'],
+  'de-DE': extraCoreTranslations['de-DE'],
+  'nl-NL': extraCoreTranslations['nl-NL'],
   'fr-FR': frFR,
   'it-IT': itIT,
   'es-ES': esES,
@@ -5040,5 +5047,8 @@ export const jobOffersTranslations: Record<Locale, JobOffersTranslation> = {
     createSuccessAlert: "চাকরির সার্কুলার সফলভাবে পোস্ট করা হয়েছে! আমাদের টিম শীঘ্রই এটি পর্যালোচনা করে অনুমোদন করবে।",
     deleteConfirm: "আপনি কি নিশ্চিত যে আপনি এই চাকরির সার্কুলারটি মুছে ফেলতে চান?",
     deleteSuccessAlert: "চাকরির সার্কুলার সফলভাবে মুছে ফেলা হয়েছে!"
-  }
+  },
+  'en-GB': extraJobOffersTranslations['en-GB'],
+  'de-DE': extraJobOffersTranslations['de-DE'],
+  'nl-NL': extraJobOffersTranslations['nl-NL']
 };

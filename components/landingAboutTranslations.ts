@@ -598,10 +598,148 @@ const bnBD: LandingAboutTranslationSet = {
   complianceNote: 'কোয়েমব্রা, পর্তুগাল থেকে পরিচালিত। অফিসিয়াল সাপোর্ট: atriossoftware@gmail.com।'
 };
 
+const enGB: LandingAboutTranslationSet = {
+  ...enUS,
+  sectionSubtitle: 'Learn about the mission of Átrios and the executive and engineering leadership behind the platform.',
+  missionParagraph1:
+    'Átrios was founded in Coimbra, Portugal with a clear mission: to modernise and professionalise construction management. We bring together in one platform everything contractors, tradespeople, and property owners need — from professional PDF quotes and daily site tracking to transparent cost control and real-time multilingual AI translation.'
+};
+
+const deDE: LandingAboutTranslationSet = {
+  navLabel: 'Über uns',
+  eyebrow: 'ÜBER ÁTRIOS • COIMBRA, PORTUGAL',
+  sectionTitle: 'Baumanagement-Software entwickelt in Coimbra, Portugal',
+  sectionSubtitle: 'Erfahren Sie mehr über die Mission von Átrios und das Führungs- und Ingenieurteam hinter der Plattform.',
+  missionTitle: 'Die Mission von Átrios',
+  missionParagraph1:
+    'Átrios wurde in Coimbra, Portugal, mit einer klaren Mission gegründet: das Management im Bauwesen zu modernisieren und zu professionalisieren. Wir bündeln an einem Ort alles, was Bauunternehmen, Handwerker und Auftraggeber benötigen — von professionellen PDF-Angeboten über tägliche Baustellenerfassung bis hin zu transparenter Kostenkontrolle und KI-Echtzeitübersetzung.',
+  missionParagraph2:
+    'Wir beseitigen Papierchaos, verstreute Tabellen und Kommunikationshürden und sorgen für finanzielle Planbarkeit, volle Transparenz für Kunden und echte Produktivität auf der Baustelle.',
+  hqTitle: 'Hauptsitz & Herkunft',
+  hqLocation: 'Coimbra, Portugal',
+  hqDetail: 'Atrios Software • Softwareentwicklung, Betrieb und Support für die Bau- und Handwerksbranche.',
+  pillarsHeading: 'Zentrale Säulen der Plattform',
+  pillars: [
+    {
+      title: 'Bau- & Angebotsmanagement',
+      detail: 'Schnelle Angebote, Zeitpläne, Stundenzettel und Baustellenberichte in einem durchgängigen Ablauf.'
+    },
+    {
+      title: 'Finanzstrategie & Compliance',
+      detail: 'Transparente Nachverfolgung von Projektumsätzen, Ausgaben, Provisionen und regulatorischer Konformität.'
+    },
+    {
+      title: 'Software-Engineering & KI',
+      detail: 'Sichere Cloud-Architektur, sofortige mehrsprachige Übersetzung und höchste Systemzuverlässigkeit.'
+    }
+  ],
+  teamTitle: 'Gründerteam & Leitung',
+  teamSubtitle: 'Lernen Sie die Köpfe hinter Strategie, Finanzen, Software-Engineering und Betrieb bei Átrios kennen.',
+  members: [
+    {
+      name: 'Jeferson Santos',
+      role: 'CEO & Gründer',
+      area: 'Geschäftsführung & Produktvision',
+      description: 'Strategische Leitung, globale Vision, Produktführung und internationale Expansion von Átrios.',
+      initials: 'JS'
+    },
+    {
+      name: 'Iza Braga',
+      role: 'CFO & Mitgründerin',
+      area: 'Finanzbereich, Wirtschaftsstrategie & Compliance',
+      description: 'Verantwortlich für Finanzführung, Wirtschaftsstrategie, finanzielle Nachhaltigkeit und Compliance.',
+      initials: 'IB'
+    },
+    {
+      name: 'João Paulo Magnovask',
+      role: 'CTO & Chef-Softwarearchitekt',
+      area: 'Technik & Software-Engineering',
+      description: 'Technische Leitung und Software-Engineering, Cloud-Architektur, Sicherheit und KI-Systeme.',
+      initials: 'JP'
+    },
+    {
+      name: 'Madalena Ferraz',
+      role: 'COO & Mitgründerin',
+      area: 'Betrieb, Kundenerlebnis & Koordination',
+      description: 'Operative Leitung, Servicequalität, Kundenbetreuung und strategische Koordination.',
+      initials: 'MF'
+    }
+  ],
+  complianceHeading: 'Atrios Software — Coimbra, Portugal • Institutionelle Transparenz & Governance',
+  complianceNote: 'Entwickelt und betrieben in Coimbra, Portugal. Offizieller Support: atriossoftware@gmail.com.'
+};
+
+const nlNL: LandingAboutTranslationSet = {
+  navLabel: 'Over ons',
+  eyebrow: 'OVER ÁTRIOS • COIMBRA, PORTUGAL',
+  sectionTitle: 'Bouwmanagementsoftware ontwikkeld in Coimbra, Portugal',
+  sectionSubtitle: 'Lees meer over de missie van Átrios en het leiderschaps- en engineeringteam achter het platform.',
+  missionTitle: 'Het doel van Átrios',
+  missionParagraph1:
+    'Átrios werd opgericht in Coimbra, Portugal met een duidelijke missie: bouwbeheer moderniseren en professionaliseren. Wij brengen op één platform alles samen wat aannemers, vakmensen en opdrachtgevers nodig hebben — van professionele PDF-offertes en dagelijkse werfopvolging tot transparante kostenbeheersing en meertalige AI-vertaling in realtime.',
+  missionParagraph2:
+    'Wij maken een einde aan papierwerk, verspreide spreadsheets en miscommunicatie, en bieden financiële voorspelbaarheid, volledige transparantie voor klanten en echte productiviteit op de bouwplaats.',
+  hqTitle: 'Hoofdkantoor & Oorsprong',
+  hqLocation: 'Coimbra, Portugal',
+  hqDetail: 'Atrios Software • Productengineering, bedrijfsvoering en ondersteuning voor de bouwsector.',
+  pillarsHeading: 'Kernpijlers van het platform',
+  pillars: [
+    {
+      title: 'Bouw- & Offertebeheer',
+      detail: 'Snelle offertes, planningen, urenregistraties en bouwlogboeken in één centrale workflow.'
+    },
+    {
+      title: 'Financiële Strategie & Compliance',
+      detail: 'Transparant overzicht van projectomzet, uitgaven, commissies en naleving van regelgeving.'
+    },
+    {
+      title: 'Software-engineering & AI',
+      detail: 'Veilige cloudarchitectuur, directe meertalige vertaling en betrouwbare systeemprestaties.'
+    }
+  ],
+  teamTitle: 'Oprichtingsteam & Directie',
+  teamSubtitle: 'Maak kennis met de oprichters en leiders achter strategie, financiën, software-engineering en operatie bij Átrios.',
+  members: [
+    {
+      name: 'Jeferson Santos',
+      role: 'CEO & Oprichter',
+      area: 'Directie & Productvisie',
+      description: 'Algemene leiding, strategische visie, productleiderschap en internationale groei van Átrios.',
+      initials: 'JS'
+    },
+    {
+      name: 'Iza Braga',
+      role: 'CFO & Medeoprichter',
+      area: 'Financiële Sector, Economische Strategie & Compliance',
+      description: 'Hoofd financiën, economische strategie, financieel bestuur en institutionele compliance.',
+      initials: 'IB'
+    },
+    {
+      name: 'João Paulo Magnovask',
+      role: 'CTO & Hoofd Softwarearchitect',
+      area: 'Techniek & Software-engineering',
+      description: 'Technische leiding en software-engineering, cloudarchitectuur, beveiliging en AI-systemen.',
+      initials: 'JP'
+    },
+    {
+      name: 'Madalena Ferraz',
+      role: 'COO & Medeoprichter',
+      area: 'Operatie, Klantervaring & Coördinatie',
+      description: 'Operationeel leiderschap, klantsucces, servicekwaliteit en directiecoördinatie.',
+      initials: 'MF'
+    }
+  ],
+  complianceHeading: 'Atrios Software — Coimbra, Portugal • Institutionele Transparantie & Governance',
+  complianceNote: 'Ontwikkeld en beheerd vanuit Coimbra, Portugal. Officiële ondersteuning: atriossoftware@gmail.com.'
+};
+
 export const landingAboutTranslations: Record<Locale, LandingAboutTranslationSet> = {
   'pt-PT': ptPT,
   'pt-BR': ptBR,
   'en-US': enUS,
+  'en-GB': enGB,
+  'de-DE': deDE,
+  'nl-NL': nlNL,
   'es-ES': esES,
   'fr-FR': frFR,
   'it-IT': itIT,
@@ -613,8 +751,12 @@ export const landingAboutTranslations: Record<Locale, LandingAboutTranslationSet
 export function getLandingAboutStrings(locale: string): LandingAboutTranslationSet {
   const key = (locale || 'pt-PT') as Locale;
   if (landingAboutTranslations[key]) return landingAboutTranslations[key];
-  const short = key.toLowerCase().split('-')[0];
+  const lower = key.toLowerCase();
+  if (lower.startsWith('en-gb') || lower.startsWith('en_gb')) return enGB;
+  const short = lower.split('-')[0];
   if (short === 'pt') return ptPT;
+  if (short === 'de') return deDE;
+  if (short === 'nl') return nlNL;
   if (short === 'es') return esES;
   if (short === 'fr') return frFR;
   if (short === 'it') return itIT;

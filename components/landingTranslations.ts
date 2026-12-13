@@ -1,4 +1,5 @@
 import { Locale } from '../translations';
+import { buildExtraLandingTranslations } from './landingExtraLocales';
 
 export interface LandingTranslation {
   nav: {
@@ -2172,4 +2173,9 @@ export const landingTranslations: Record<Locale, LandingTranslation> = {
       cta: 'প্রথম বিনামূল্যের বাজেট তৈরি করুন →'
     }
   }
-};
+} as unknown as Record<Locale, LandingTranslation>;
+
+const extraLandingTranslations = buildExtraLandingTranslations(landingTranslations['en-US']);
+landingTranslations['en-GB'] = extraLandingTranslations['en-GB'];
+landingTranslations['de-DE'] = extraLandingTranslations['de-DE'];
+landingTranslations['nl-NL'] = extraLandingTranslations['nl-NL'];

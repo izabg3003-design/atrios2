@@ -1,4 +1,5 @@
 import { Locale } from '../translations';
+import { buildExtraMasterSubTranslations } from './masterSubExtraLocales';
 
 export interface MasterSubStrings {
   // OTA Update Manager
@@ -1785,10 +1786,15 @@ const BN_BD_SUB: MasterSubStrings = {
   ibInvalidImg: 'একটি বৈধ ছবির ফাইল নির্বাচন করুন (PNG, JPG, WEBP)।'
 };
 
+const extraMasterSub = buildExtraMasterSubTranslations(EN_US_SUB);
+
 export const MASTER_SUB_TRANSLATIONS: Record<Locale, MasterSubStrings> = {
   'pt-PT': PT_PT_SUB,
   'pt-BR': PT_BR_SUB,
   'en-US': EN_US_SUB,
+  'en-GB': extraMasterSub['en-GB'],
+  'de-DE': extraMasterSub['de-DE'],
+  'nl-NL': extraMasterSub['nl-NL'],
   'es-ES': ES_ES_SUB,
   'fr-FR': FR_FR_SUB,
   'it-IT': IT_IT_SUB,

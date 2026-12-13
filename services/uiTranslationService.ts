@@ -264,6 +264,20 @@ export function getBudgetListExtraStrings(locale: Locale): BudgetListExtraString
         noVat: '(ভ্যাট মুক্ত)',
         suppliesTooltip: 'সাইট ক্রয় ও সরবরাহ তালিকা'
       };
+    case 'de':
+      return {
+        totalExclVat: 'Gesamt (zzgl. MwSt.)',
+        inclVat: (pct, formattedTotal) => `inkl. MwSt. (${pct}%): ${formattedTotal}`,
+        noVat: '(ohne MwSt.)',
+        suppliesTooltip: 'Einkaufs- & Materialliste der Baustelle'
+      };
+    case 'nl':
+      return {
+        totalExclVat: 'Totaal (excl. btw)',
+        inclVat: (pct, formattedTotal) => `incl. btw (${pct}%): ${formattedTotal}`,
+        noVat: '(Zonder btw)',
+        suppliesTooltip: 'Inkoop- & Materiaallijst van het Project'
+      };
     default:
       return {
         totalExclVat: 'Total (excl. VAT)',
@@ -600,6 +614,62 @@ export function getBudgetFormExtraStrings(locale: Locale): BudgetFormExtraString
         pendingLabel: 'বাকি আছে',
         notesPlaceholder: 'ঐচ্ছিক: দোকান, বিবরণ...',
         materialPlaceholder: 'যেমন: সিমেন্ট, বালি, পাথর...'
+      };
+    case 'de':
+      return {
+        shoppingListTab: 'Einkaufsliste',
+        exclVatShort: 'zzgl. MwSt.',
+        orderValueExclVat: 'Auftragswert (zzgl. MwSt.)',
+        totalInclVat: 'Gesamt (inkl. MwSt.)',
+        newCategoryNameLabel: 'Name der neuen Leistungskategorie',
+        newCategoryPlaceholder: 'Z. B. Gartenbau, Metallbau usw.',
+        addBtn: 'Hinzufügen',
+        totalSupplies: 'Materialien gesamt',
+        toBuy: 'Zu kaufen',
+        alreadyBought: 'Bereits gekauft',
+        estMaterialCost: 'Gesch. Materialkosten',
+        quickAddTitle: 'Schnell zur Liste hinzufügen:',
+        sendWhatsapp: 'Per WhatsApp senden',
+        emptyMaterialsMsg: 'Noch keine Materialien hinzugefügt. Nutzen Sie die Schnellauswahl oben oder klicken Sie auf "Material hinzufügen".',
+        addMaterialBtn: 'Material zur Einkaufsliste hinzufügen',
+        statusLabel: 'Status',
+        materialLabel: 'Material / Bedarf',
+        qtyLabel: 'Menge',
+        unitLabel: 'Einheit',
+        estPriceLabel: 'Gesch. Stk.-Preis',
+        notesVendorLabel: 'Notizen / Lieferant',
+        boughtLabel: 'Gekauft',
+        pendingLabel: 'Ausstehend',
+        notesPlaceholder: 'Optional: Händler, Details...',
+        materialPlaceholder: 'Z. B. Zement, Sand, Kies...'
+      };
+    case 'nl':
+      return {
+        shoppingListTab: 'Inkooplijst',
+        exclVatShort: 'excl. btw',
+        orderValueExclVat: 'Opdrachtwaarde (excl. btw)',
+        totalInclVat: 'Totaal (incl. btw)',
+        newCategoryNameLabel: 'Naam van de nieuwe dienstcategorie',
+        newCategoryPlaceholder: 'Bijv. Tuinaanleg, Metaalwerk enz.',
+        addBtn: 'Toevoegen',
+        totalSupplies: 'Totaal materialen',
+        toBuy: 'Nog te kopen',
+        alreadyBought: 'Al gekocht',
+        estMaterialCost: 'Gesch. materiaalkosten',
+        quickAddTitle: 'Snel toevoegen aan lijst:',
+        sendWhatsapp: 'Verzenden via WhatsApp',
+        emptyMaterialsMsg: 'Nog geen materialen toegevoegd. Gebruik de snelle knoppen hierboven of klik op "Materiaal toevoegen".',
+        addMaterialBtn: 'Materiaal aan inkooplijst toevoegen',
+        statusLabel: 'Status',
+        materialLabel: 'Materiaal / Benodigdheid',
+        qtyLabel: 'Aantal',
+        unitLabel: 'Eenheid',
+        estPriceLabel: 'Gesch. eenh.-prijs',
+        notesVendorLabel: 'Notities / Leverancier',
+        boughtLabel: 'Gekocht',
+        pendingLabel: 'In afwachting',
+        notesPlaceholder: 'Optioneel: Winkel, details...',
+        materialPlaceholder: 'Bijv. Cement, Zand, Grind...'
       };
     default:
       return {

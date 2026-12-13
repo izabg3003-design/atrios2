@@ -1,5 +1,7 @@
 import { Locale } from '../translations';
 
+import { buildExtraLandingExtended } from './landingExtendedExtraLocales';
+
 export interface LocaleOption {
   value: Locale;
   label: string;
@@ -11,8 +13,11 @@ export const LOCALE_OPTIONS: LocaleOption[] = [
   { value: 'pt-PT', label: 'Português (PT)', flag: '🇵🇹', shortLabel: 'PT' },
   { value: 'pt-BR', label: 'Português (BR)', flag: '🇧🇷', shortLabel: 'BR' },
   { value: 'en-US', label: 'English (US)', flag: '🇺🇸', shortLabel: 'EN' },
+  { value: 'en-GB', label: 'English (UK)', flag: '🇬🇧', shortLabel: 'UK' },
   { value: 'es-ES', label: 'Español', flag: '🇪🇸', shortLabel: 'ES' },
   { value: 'fr-FR', label: 'Français', flag: '🇫🇷', shortLabel: 'FR' },
+  { value: 'de-DE', label: 'Deutsch', flag: '🇩🇪', shortLabel: 'DE' },
+  { value: 'nl-NL', label: 'Nederlands', flag: '🇳🇱', shortLabel: 'NL' },
   { value: 'it-IT', label: 'Italiano', flag: '🇮🇹', shortLabel: 'IT' },
   { value: 'ru-RU', label: 'Русский', flag: '🇷🇺', shortLabel: 'RU' },
   { value: 'hi-IN', label: 'हिन्दी', flag: '🇮🇳', shortLabel: 'HI' },
@@ -2288,8 +2293,14 @@ export const landingExtendedTranslations: Record<Locale, LandingExtended> = {
       rights: 'সর্বস্বত্ব সংরক্ষিত।',
       tagline: 'নির্মাণ শিল্পের পেশাদারদের জন্য নিখুঁতভাবে তৈরি।'
     }
-  }
-};
+  },
+  // Added extra locales (en-GB, de-DE, nl-NL) merged dynamically below
+} as unknown as Record<Locale, LandingExtended>;
+
+const extraLandingExt = buildExtraLandingExtended(landingExtendedTranslations['en-US']);
+landingExtendedTranslations['en-GB'] = extraLandingExt['en-GB'];
+landingExtendedTranslations['de-DE'] = extraLandingExt['de-DE'];
+landingExtendedTranslations['nl-NL'] = extraLandingExt['nl-NL'];
 
 export const getLandingExtended = (locale: Locale): LandingExtended => {
   return landingExtendedTranslations[locale] || landingExtendedTranslations['pt-PT'];

@@ -20,6 +20,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { Worker, WorkTimeLog, Company } from '../types';
 import { Locale } from '../translations';
+import { LOCALE_OPTIONS } from './landingExtendedTranslations';
 import { workerPortalTranslations } from './workTrackerTranslations';
 import { 
   fetchWorkerById, 
@@ -366,15 +367,11 @@ export const WorkerPortal: React.FC<WorkerPortalProps> = ({
               className="bg-slate-900 border border-slate-800 text-slate-200 text-xs font-bold rounded-xl px-2 py-1.5 outline-none focus:border-amber-500 cursor-pointer"
               title="Idioma / Language"
             >
-              <option value="pt-PT">🇵🇹 PT</option>
-              <option value="pt-BR">🇧🇷 BR</option>
-              <option value="en-US">🇬🇧 EN</option>
-              <option value="es-ES">🇪🇸 ES</option>
-              <option value="fr-FR">🇫🇷 FR</option>
-              <option value="it-IT">🇮🇹 IT</option>
-              <option value="ru-RU">🇷🇺 RU</option>
-              <option value="hi-IN">🇮🇳 HI</option>
-              <option value="bn-BD">🇧🇩 BN</option>
+              {LOCALE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.flag} {opt.shortLabel}
+                </option>
+              ))}
             </select>
           </div>
 

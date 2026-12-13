@@ -1,4 +1,5 @@
 import { Locale } from '../translations';
+import { enGBSystemStrings, deDESystemStrings, nlNLSystemStrings } from './systemMessagesExtraLocales';
 
 export interface SystemStrings {
   // Push Balloon UI
@@ -1132,7 +1133,10 @@ const SYSTEM_STRINGS: Record<Locale, SystemStrings> = {
     otaUpdateAppliedBody: (ver) => `Átrios সংস্করণ ${ver}-এ আপডেট হয়েছে। নতুন ফিচার লোড হচ্ছে...`,
     alertDefaultTitle: 'Átrios অ্যালার্ট',
     syncingWithCloud: 'ক্লাউডের সাথে সিঙ্ক হচ্ছে...'
-  }
+  },
+  'en-GB': enGBSystemStrings,
+  'de-DE': deDESystemStrings,
+  'nl-NL': nlNLSystemStrings
 };
 
 export function getSystemStrings(locale?: string): SystemStrings {
@@ -1142,10 +1146,13 @@ export function getSystemStrings(locale?: string): SystemStrings {
   const lower = String(locale || '').toLowerCase();
   if (lower.startsWith('pt-br') || lower === 'pt_br') return SYSTEM_STRINGS['pt-BR'];
   if (lower.startsWith('pt')) return SYSTEM_STRINGS['pt-PT'];
+  if (lower.startsWith('en-gb') || lower === 'en_gb') return SYSTEM_STRINGS['en-GB'];
   if (lower.startsWith('en')) return SYSTEM_STRINGS['en-US'];
   if (lower.startsWith('fr')) return SYSTEM_STRINGS['fr-FR'];
   if (lower.startsWith('es')) return SYSTEM_STRINGS['es-ES'];
   if (lower.startsWith('it')) return SYSTEM_STRINGS['it-IT'];
+  if (lower.startsWith('de')) return SYSTEM_STRINGS['de-DE'];
+  if (lower.startsWith('nl')) return SYSTEM_STRINGS['nl-NL'];
   if (lower.startsWith('ru')) return SYSTEM_STRINGS['ru-RU'];
   if (lower.startsWith('hi')) return SYSTEM_STRINGS['hi-IN'];
   if (lower.startsWith('bn')) return SYSTEM_STRINGS['bn-BD'];

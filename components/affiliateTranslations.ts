@@ -1,4 +1,5 @@
 import { Locale } from '../translations';
+import { buildExtraAffiliateTranslations } from './affiliateExtraLocales';
 
 export interface AffiliateTranslationSet {
   // Navigation & Shared
@@ -1558,10 +1559,15 @@ const bnBD: AffiliateTranslationSet = {
   payoutConfirmModalConfirm: 'হ্যাঁ, তথ্য সঠিক — সংরক্ষণ করুন'
 };
 
+const extraAffiliate = buildExtraAffiliateTranslations(enUS);
+
 export const affiliateTranslations: Record<Locale, AffiliateTranslationSet> = {
   'pt-PT': ptPT,
   'pt-BR': ptBR,
   'en-US': enUS,
+  'en-GB': extraAffiliate['en-GB'],
+  'de-DE': extraAffiliate['de-DE'],
+  'nl-NL': extraAffiliate['nl-NL'],
   'es-ES': esES,
   'fr-FR': frFR,
   'it-IT': itIT,
@@ -1573,8 +1579,12 @@ export const affiliateTranslations: Record<Locale, AffiliateTranslationSet> = {
 export function getAffiliateStrings(locale: string): AffiliateTranslationSet {
   const key = (locale || 'pt-PT') as Locale;
   if (affiliateTranslations[key]) return affiliateTranslations[key];
-  const short = key.toLowerCase().split('-')[0];
+  const lower = key.toLowerCase();
+  if (lower.startsWith('en-gb') || lower.startsWith('en_gb')) return extraAffiliate['en-GB'];
+  const short = lower.split('-')[0];
   if (short === 'pt') return ptPT;
+  if (short === 'de') return extraAffiliate['de-DE'];
+  if (short === 'nl') return extraAffiliate['nl-NL'];
   if (short === 'es') return esES;
   if (short === 'fr') return frFR;
   if (short === 'it') return itIT;

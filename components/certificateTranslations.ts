@@ -304,10 +304,82 @@ const bnBD: CertificateStrings = {
   footerRights: (year) => `© ${year} Átrios Platform • নিরাপত্তা ও পূর্ণ আস্থার সার্টিফিকেট`,
 };
 
+const enGB: CertificateStrings = {
+  ...enUS,
+  guaranteeAfter: '. Quotes and documents issued by this company are protected against unauthorised tampering.'
+};
+
+const deDE: CertificateStrings = {
+  viewCertificateBtn: 'Aktives Átrios-Zertifikat ansehen',
+
+  notFoundTitle: 'Unternehmen nicht gefunden',
+  notFoundDesc: 'Das angeforderte Zertifikat ist ungültig oder nicht im Átrios-System registriert.',
+  closeBtn: 'Schließen',
+
+  officialSealBadge: 'Offizielles Átrios Verified Siegel',
+  closeCertAriaLabel: 'Zertifikat schließen',
+
+  mainTitle: 'Aktives Átrios-Zertifikat',
+  authenticitySubtitle: 'Volles Vertrauen & Echtheit',
+
+  licenseStatusLabel: 'Lizenzstatus',
+  licenseStatusValue: 'Geprüftes & aktives Unternehmen',
+  securityIdLabel: 'Sicherheits-ID',
+
+  taxIdLabel: 'USt-IdNr. / Steuernr.:',
+  certifiedProviderBadge: 'Zertifizierter Anbieter',
+
+  guaranteeBefore: 'Echtheitsgarantie ausgestellt von ',
+  guaranteeBrandBold: 'Átrios Software & Management',
+  guaranteeAfter: '. Angebote und Dokumente dieses Unternehmens sind gegen unbefugte Änderungen geschützt.',
+
+  linkCopiedBtn: 'Link kopiert!',
+  copyLinkBtn: 'Zertifikatslink kopieren',
+  printBtn: 'Drucken',
+  exploreAtriosBtn: 'Átrios entdecken',
+
+  footerRights: (year) => `© ${year} Átrios Platform • Sicherheits- & Vertrauenszertifikat`,
+};
+
+const nlNL: CertificateStrings = {
+  viewCertificateBtn: 'Actief Átrios-certificaat bekijken',
+
+  notFoundTitle: 'Bedrijf niet gevonden',
+  notFoundDesc: 'Het opgevraagde certificaat is ongeldig of niet geregistreerd in het Átrios-systeem.',
+  closeBtn: 'Sluiten',
+
+  officialSealBadge: 'Officieel Átrios Verified Keurmerk',
+  closeCertAriaLabel: 'Certificaat sluiten',
+
+  mainTitle: 'Actief Átrios-certificaat',
+  authenticitySubtitle: 'Volledig Vertrouwen & Echtheid',
+
+  licenseStatusLabel: 'Licentiestatus',
+  licenseStatusValue: 'Gecontroleerd & actief bedrijf',
+  securityIdLabel: 'Beveiligings-ID',
+
+  taxIdLabel: 'Btw- / KvK-nummer:',
+  certifiedProviderBadge: 'Gecertificeerde Aanbieder',
+
+  guaranteeBefore: 'Echtheidsgarantie afgegeven door ',
+  guaranteeBrandBold: 'Átrios Software & Beheer',
+  guaranteeAfter: '. Offertes en documenten van dit bedrijf zijn beschermd tegen ongeoorloofde wijzigingen.',
+
+  linkCopiedBtn: 'Link gekopieerd!',
+  copyLinkBtn: 'Certificaatlink kopiëren',
+  printBtn: 'Afdrukken',
+  exploreAtriosBtn: 'Ontdek Átrios',
+
+  footerRights: (year) => `© ${year} Átrios Platform • Beveiligings- & Vertrouwenscertificaat`,
+};
+
 export const CERTIFICATE_TRANSLATIONS: Record<Locale, CertificateStrings> = {
   'pt-PT': ptPT,
   'pt-BR': ptBR,
   'en-US': enUS,
+  'en-GB': enGB,
+  'de-DE': deDE,
+  'nl-NL': nlNL,
   'es-ES': esES,
   'fr-FR': frFR,
   'it-IT': itIT,

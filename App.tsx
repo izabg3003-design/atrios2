@@ -203,6 +203,39 @@ const pushNotificationStrings: Record<string, {
     statusDenied: 'Blocked by Browser',
     statusDefault: 'Not Configured',
     unblockGuide: 'Notifications are blocked in your browser settings for this site. To enable them, click the lock icon next to the site address (URL) and change Notifications permission to "Allow".',
+  },
+  'en-GB': {
+    title: 'Enable Push Notifications?',
+    desc: 'Enable notifications to receive instant alerts for new quotes, order updates, and support messages, even when the application is closed.',
+    allowBtn: 'Enable Notifications',
+    laterBtn: 'Not Now',
+    statusTitle: 'App Notifications',
+    statusGranted: 'Enabled',
+    statusDenied: 'Blocked by Browser',
+    statusDefault: 'Not Configured',
+    unblockGuide: 'Notifications are blocked in your browser settings for this site. To enable them, click the padlock icon next to the site address (URL) and change Notifications permission to "Allow".',
+  },
+  'de-DE': {
+    title: 'Push-Benachrichtigungen aktivieren?',
+    desc: 'Aktivieren Sie Benachrichtigungen, um sofortige Hinweise zu neuen Angeboten, Auftragsupdates und Support-Nachrichten zu erhalten – auch bei geschlossener App.',
+    allowBtn: 'Benachrichtigungen aktivieren',
+    laterBtn: 'Später',
+    statusTitle: 'App-Benachrichtigungen',
+    statusGranted: 'Aktiviert',
+    statusDenied: 'Vom Browser blockiert',
+    statusDefault: 'Nicht konfiguriert',
+    unblockGuide: 'Benachrichtigungen sind in Ihren Browsereinstellungen für diese Website blockiert. Klicken Sie auf das Schloss-Symbol neben der Adresse (URL) und stellen Sie Benachrichtigungen auf „Zulassen“.',
+  },
+  'nl-NL': {
+    title: 'Pushmeldingen inschakelen?',
+    desc: 'Schakel meldingen in voor directe updates over nieuwe offertes, opdrachtstatussen en supportberichten, zelfs als de app gesloten is.',
+    allowBtn: 'Meldingen inschakelen',
+    laterBtn: 'Niet nu',
+    statusTitle: 'App-meldingen',
+    statusGranted: 'Ingeschakeld',
+    statusDenied: 'Geblokkeerd door browser',
+    statusDefault: 'Niet geconfigureerd',
+    unblockGuide: 'Meldingen zijn geblokkeerd in uw browserinstellingen voor deze site. Klik op het slotpictogram naast het adres (URL) en zet Meldingen op "Toestaan".',
   }
 };
 
@@ -4792,9 +4825,9 @@ const App: React.FC = () => {
                   { id: 'budgets', label: t.budgets, icon: FileText },
                   { id: 'client_requests', label: (clientHubTranslations[locale as Locale] || clientHubTranslations['pt-PT'])?.title || (locale.startsWith('pt') ? 'Obras & Clientes' : 'Client Requests'), icon: Wrench, isNew: true },
                   { id: 'work_hours', label: (workTrackerTranslations[locale as Locale] || workTrackerTranslations['pt-PT'])?.title || (locale.startsWith('pt') ? 'Registo de Horas' : 'Time Tracking'), icon: Clock, isNew: true },
-                  { id: 'translator', label: locale === 'es-ES' ? 'Traductor de Voz' : locale === 'fr-FR' ? 'Traducteur Vocal' : locale === 'it-IT' ? 'Traduttore Vocale' : locale === 'ru-RU' ? 'Голосовой переводчик' : locale === 'hi-IN' ? 'वॉइस ट्रांसलेटर' : locale === 'bn-BD' ? 'ভয়েস অনুবাদক' : locale.startsWith('pt') ? 'Tradutor de Voz' : 'Voice Translator', icon: Languages, isNew: true },
+                  { id: 'translator', label: locale === 'es-ES' ? 'Traductor de Voz' : locale === 'fr-FR' ? 'Traducteur Vocal' : locale === 'it-IT' ? 'Traduttore Vocale' : locale === 'de-DE' ? 'Sprachübersetzer' : locale === 'nl-NL' ? 'Spraakvertaler' : locale === 'ru-RU' ? 'Голосовой переводчик' : locale === 'hi-IN' ? 'वॉइस ट्रांसलेटर' : locale === 'bn-BD' ? 'ভয়েস অনুবাদক' : locale.startsWith('pt') ? 'Tradutor de Voz' : 'Voice Translator', icon: Languages, isNew: true },
                   { id: 'reports', label: t.reports, icon: BarChart3 },
-                  { id: 'jobs', label: locale === 'es-ES' ? 'Ofertas de Empleo' : locale === 'fr-FR' ? "Offres d'Emploi" : locale === 'it-IT' ? 'Offerte di Lavoro' : locale === 'ru-RU' ? 'Вакансии' : locale === 'hi-IN' ? 'नौकरी के अवसर' : locale === 'bn-BD' ? 'কাজের সুযোগ' : locale.startsWith('pt') ? 'Vagas de Trabalho' : 'Job Offers', icon: HardHat },
+                  { id: 'jobs', label: locale === 'es-ES' ? 'Ofertas de Empleo' : locale === 'fr-FR' ? "Offres d'Emploi" : locale === 'it-IT' ? 'Offerte di Lavoro' : locale === 'de-DE' ? 'Stellenangebote' : locale === 'nl-NL' ? 'Vacatures' : locale === 'ru-RU' ? 'Вакансии' : locale === 'hi-IN' ? 'नौकरी के अवसर' : locale === 'bn-BD' ? 'কাজের সুযোগ' : locale.startsWith('pt') ? 'Vagas de Trabalho' : 'Job Offers', icon: HardHat },
                   { id: 'store', label: t.store, icon: ShoppingBag },
                   { id: 'plans', label: t.plans, icon: Crown },
                   { id: 'settings', label: t.settings, icon: Settings }
@@ -4802,7 +4835,7 @@ const App: React.FC = () => {
                   const isReportsLocked = item.id === 'reports' && currentUser?.plan === PlanType.FREE;
                   const isJobsCreationRestricted = item.id === 'jobs' && !isAtriosBuildUser;
                   const hasPendingUnlock = item.id === 'settings' && currentUser?.unlockRequested;
-                  const newBadgeLabel = locale === 'es-ES' ? 'Nuevo' : locale === 'fr-FR' ? 'Nouveau' : locale === 'it-IT' ? 'Nuovo' : locale === 'ru-RU' ? 'Новый' : locale === 'hi-IN' ? 'नया' : locale === 'bn-BD' ? 'নতুন' : locale.startsWith('pt') ? 'Novo' : 'New';
+                  const newBadgeLabel = locale === 'es-ES' ? 'Nuevo' : locale === 'fr-FR' ? 'Nouveau' : locale === 'it-IT' ? 'Nuovo' : locale === 'de-DE' ? 'Neu' : locale === 'nl-NL' ? 'Nieuw' : locale === 'ru-RU' ? 'Новый' : locale === 'hi-IN' ? 'नया' : locale === 'bn-BD' ? 'নতুন' : locale.startsWith('pt') ? 'Novo' : 'New';
                   
                   return (
                     <button 
@@ -4847,15 +4880,11 @@ const App: React.FC = () => {
                 <div className="flex items-center gap-2 bg-slate-900 border border-white/10 rounded-xl px-3.5 py-2 shadow-sm">
                   <Globe size={13} className="text-white/60" />
                   <select value={locale} onChange={(e) => handleUserSelectLocale(e.target.value as Locale)} className="bg-transparent text-[10px] font-black text-white uppercase outline-none cursor-pointer tracking-widest w-full">
-                    <option value="pt-PT" className="text-slate-900">🇵🇹 PT (Portugal)</option>
-                    <option value="pt-BR" className="text-slate-900">🇧🇷 PT (Brasil)</option>
-                    <option value="en-US" className="text-slate-900">🇺🇸 EN (English)</option>
-                    <option value="fr-FR" className="text-slate-900">🇫🇷 FR (Français)</option>
-                    <option value="it-IT" className="text-slate-900">🇮🇹 IT (Italiano)</option>
-                    <option value="es-ES" className="text-slate-900">🇪🇸 ES (Español)</option>
-                    <option value="ru-RU" className="text-slate-900">🇷🇺 RU (Pоссия)</option>
-                    <option value="hi-IN" className="text-slate-900">🇮🇳 HI (भारत)</option>
-                    <option value="bn-BD" className="text-slate-900">🇧🇩 BN (বাংলাদেশ)</option>
+                    {LOCALE_OPTIONS.map(opt => (
+                      <option key={opt.value} value={opt.value} className="text-slate-900">
+                        {opt.flag} {opt.shortLabel} ({opt.label})
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

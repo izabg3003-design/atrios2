@@ -80,7 +80,8 @@ export interface SupportedLanguage {
 export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
   { code: 'pt-PT', shortCode: 'pt', name: 'Português (Portugal)', flag: '🇵🇹', ttsVoiceLang: 'pt-PT' },
   { code: 'pt-BR', shortCode: 'pt', name: 'Português (Brasil)', flag: '🇧🇷', ttsVoiceLang: 'pt-BR' },
-  { code: 'en-US', shortCode: 'en', name: 'Inglês (English)', flag: '🇬🇧', ttsVoiceLang: 'en-US' },
+  { code: 'en-US', shortCode: 'en', name: 'Inglês (EUA)', flag: '🇺🇸', ttsVoiceLang: 'en-US' },
+  { code: 'en-GB', shortCode: 'en', name: 'Inglês (Reino Unido)', flag: '🇬🇧', ttsVoiceLang: 'en-GB' },
   { code: 'fr-FR', shortCode: 'fr', name: 'Francês (Français)', flag: '🇫🇷', ttsVoiceLang: 'fr-FR' },
   { code: 'es-ES', shortCode: 'es', name: 'Espanhol (Español)', flag: '🇪🇸', ttsVoiceLang: 'es-ES' },
   { code: 'uk-UA', shortCode: 'uk', name: 'Ucraniano (Українська)', flag: '🇺🇦', ttsVoiceLang: 'uk-UA' },

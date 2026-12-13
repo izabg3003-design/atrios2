@@ -4250,8 +4250,8 @@ async function startServer() {
       });
 
       const CORE_APP_LANGS = sourceLang === 'auto'
-        ? ['pt', 'en', 'es', 'fr', 'it', 'ru', 'hi', 'bn']
-        : ['en', 'es', 'fr', 'it', 'ru', 'hi', 'bn'];
+        ? ['pt', 'en', 'es', 'fr', 'it', 'de', 'nl', 'ru', 'hi', 'bn']
+        : ['en', 'es', 'fr', 'it', 'de', 'nl', 'ru', 'hi', 'bn'];
       const fallbackSet = new Set<string>();
       if (sourceCode === 'pt' || sourceLang === 'auto') {
         CORE_APP_LANGS.forEach((langCode) => {

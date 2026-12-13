@@ -13,7 +13,7 @@ import {
 } from './pdfUnicodeHelper';
 import { getKnownServiceCategoryLabel } from './uiTranslationService';
 
-// 9 Supported languages metadata
+// 12 Supported languages metadata
 export interface SupportedPdfLanguage {
   code: Locale;
   label: string;
@@ -25,9 +25,12 @@ export interface SupportedPdfLanguage {
 export const SUPPORTED_PDF_LANGUAGES: SupportedPdfLanguage[] = [
   { code: 'pt-PT', label: 'Português (Portugal)', nativeLabel: 'Português (PT)', flag: '🇵🇹', shortCode: 'PT' },
   { code: 'pt-BR', label: 'Português (Brasil)', nativeLabel: 'Português (BR)', flag: '🇧🇷', shortCode: 'BR' },
-  { code: 'en-US', label: 'English', nativeLabel: 'English (US)', flag: '🇬🇧', shortCode: 'EN' },
+  { code: 'en-US', label: 'English (US)', nativeLabel: 'English (US)', flag: '🇺🇸', shortCode: 'EN' },
+  { code: 'en-GB', label: 'English (UK)', nativeLabel: 'English (UK)', flag: '🇬🇧', shortCode: 'UK' },
   { code: 'es-ES', label: 'Español', nativeLabel: 'Español', flag: '🇪🇸', shortCode: 'ES' },
   { code: 'fr-FR', label: 'Français', nativeLabel: 'Français', flag: '🇫🇷', shortCode: 'FR' },
+  { code: 'de-DE', label: 'Deutsch', nativeLabel: 'Deutsch', flag: '🇩🇪', shortCode: 'DE' },
+  { code: 'nl-NL', label: 'Nederlands', nativeLabel: 'Nederlands', flag: '🇳🇱', shortCode: 'NL' },
   { code: 'it-IT', label: 'Italiano', nativeLabel: 'Italiano', flag: '🇮🇹', shortCode: 'IT' },
   { code: 'ru-RU', label: 'Русский', nativeLabel: 'Русский', flag: '🇷🇺', shortCode: 'RU' },
   { code: 'hi-IN', label: 'हिन्दी', nativeLabel: 'हिन्दी (Hindi)', flag: '🇮🇳', shortCode: 'HI' },

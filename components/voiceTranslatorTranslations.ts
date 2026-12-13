@@ -1,9 +1,11 @@
 import { Locale } from '../translations';
+import { enGB, deDE, nlNL } from './voiceTranslatorExtraLocales';
 
 export type SupportedLangCode =
   | 'pt-PT'
   | 'pt-BR'
   | 'en-US'
+  | 'en-GB'
   | 'fr-FR'
   | 'es-ES'
   | 'uk-UA'
@@ -202,7 +204,8 @@ const ptPT: VoiceTranslatorStrings = {
   languageNames: {
     'pt-PT': 'Português (Portugal)',
     'pt-BR': 'Português (Brasil)',
-    'en-US': 'Inglês (English)',
+    'en-US': 'Inglês (EUA)',
+    'en-GB': 'Inglês (Reino Unido)',
     'fr-FR': 'Francês (Français)',
     'es-ES': 'Espanhol (Español)',
     'uk-UA': 'Ucraniano (Українська)',
@@ -220,7 +223,8 @@ const ptPT: VoiceTranslatorStrings = {
   languageShortNames: {
     'pt-PT': 'Português',
     'pt-BR': 'Português (BR)',
-    'en-US': 'Inglês',
+    'en-US': 'Inglês (EUA)',
+    'en-GB': 'Inglês (UK)',
     'fr-FR': 'Francês',
     'es-ES': 'Espanhol',
     'uk-UA': 'Ucraniano',
@@ -457,6 +461,7 @@ const enUS: VoiceTranslatorStrings = {
     'pt-PT': 'Portuguese (Portugal)',
     'pt-BR': 'Portuguese (Brazil)',
     'en-US': 'English (US)',
+    'en-GB': 'English (UK)',
     'fr-FR': 'French (Français)',
     'es-ES': 'Spanish (Español)',
     'uk-UA': 'Ukrainian (Українська)',
@@ -474,7 +479,8 @@ const enUS: VoiceTranslatorStrings = {
   languageShortNames: {
     'pt-PT': 'Portuguese',
     'pt-BR': 'Portuguese (BR)',
-    'en-US': 'English',
+    'en-US': 'English (US)',
+    'en-GB': 'English (UK)',
     'fr-FR': 'French',
     'es-ES': 'Spanish',
     'uk-UA': 'Ukrainian',
@@ -661,7 +667,8 @@ const esES: VoiceTranslatorStrings = {
   languageNames: {
     'pt-PT': 'Portugués (Portugal)',
     'pt-BR': 'Portugués (Brasil)',
-    'en-US': 'Inglés (English)',
+    'en-US': 'Inglés (EE. UU.)',
+    'en-GB': 'Inglés (Reino Unido)',
     'fr-FR': 'Francés (Français)',
     'es-ES': 'Español (España)',
     'uk-UA': 'Ucraniano (Українська)',
@@ -679,7 +686,8 @@ const esES: VoiceTranslatorStrings = {
   languageShortNames: {
     'pt-PT': 'Portugués',
     'pt-BR': 'Portugués (BR)',
-    'en-US': 'Inglés',
+    'en-US': 'Inglés (US)',
+    'en-GB': 'Inglés (UK)',
     'fr-FR': 'Francés',
     'es-ES': 'Español',
     'uk-UA': 'Ucraniano',
@@ -866,7 +874,8 @@ const frFR: VoiceTranslatorStrings = {
   languageNames: {
     'pt-PT': 'Portugais (Portugal)',
     'pt-BR': 'Portugais (Brésil)',
-    'en-US': 'Anglais (English)',
+    'en-US': 'Anglais (US)',
+    'en-GB': 'Anglais (Royaume-Uni)',
     'fr-FR': 'Français (France)',
     'es-ES': 'Espagnol (Español)',
     'uk-UA': 'Ukrainien (Українська)',
@@ -884,7 +893,8 @@ const frFR: VoiceTranslatorStrings = {
   languageShortNames: {
     'pt-PT': 'Portugais',
     'pt-BR': 'Portugais (BR)',
-    'en-US': 'Anglais',
+    'en-US': 'Anglais (US)',
+    'en-GB': 'Anglais (UK)',
     'fr-FR': 'Français',
     'es-ES': 'Espagnol',
     'uk-UA': 'Ukrainien',
@@ -1071,7 +1081,8 @@ const itIT: VoiceTranslatorStrings = {
   languageNames: {
     'pt-PT': 'Portoghese (Portogallo)',
     'pt-BR': 'Portoghese (Brasile)',
-    'en-US': 'Inglese (English)',
+    'en-US': 'Inglese (USA)',
+    'en-GB': 'Inglese (Regno Unito)',
     'fr-FR': 'Francese (Français)',
     'es-ES': 'Spagnolo (Español)',
     'uk-UA': 'Ucraino (Українська)',
@@ -1089,7 +1100,8 @@ const itIT: VoiceTranslatorStrings = {
   languageShortNames: {
     'pt-PT': 'Portoghese',
     'pt-BR': 'Portoghese (BR)',
-    'en-US': 'Inglese',
+    'en-US': 'Inglese (US)',
+    'en-GB': 'Inglese (UK)',
     'fr-FR': 'Francese',
     'es-ES': 'Spagnolo',
     'uk-UA': 'Ucraino',
@@ -1276,7 +1288,8 @@ const ruRU: VoiceTranslatorStrings = {
   languageNames: {
     'pt-PT': 'Португальский (Portugal)',
     'pt-BR': 'Португальский (Бразилия)',
-    'en-US': 'Английский (English)',
+    'en-US': 'Английский (США)',
+    'en-GB': 'Английский (Великобритания)',
     'fr-FR': 'Французский (Français)',
     'es-ES': 'Испанский (Español)',
     'uk-UA': 'Украинский (Українська)',
@@ -1294,7 +1307,8 @@ const ruRU: VoiceTranslatorStrings = {
   languageShortNames: {
     'pt-PT': 'Португальский',
     'pt-BR': 'Португальский (BR)',
-    'en-US': 'Английский',
+    'en-US': 'Английский (US)',
+    'en-GB': 'Английский (UK)',
     'fr-FR': 'Французский',
     'es-ES': 'Испанский',
     'uk-UA': 'Украинский',
@@ -1481,7 +1495,8 @@ const hiIN: VoiceTranslatorStrings = {
   languageNames: {
     'pt-PT': 'पुर्तगाली (Portugal)',
     'pt-BR': 'पुर्तगाली (ब्राज़ील)',
-    'en-US': 'अंग्रेज़ी (English)',
+    'en-US': 'अंग्रेज़ी (US)',
+    'en-GB': 'अंग्रेज़ी (UK)',
     'fr-FR': 'फ़्रेंच (Français)',
     'es-ES': 'स्पेनिश (Español)',
     'uk-UA': 'यूक्रेनी (Українська)',
@@ -1499,7 +1514,8 @@ const hiIN: VoiceTranslatorStrings = {
   languageShortNames: {
     'pt-PT': 'पुर्तगाली',
     'pt-BR': 'पुर्तगाली (BR)',
-    'en-US': 'अंग्रेज़ी',
+    'en-US': 'अंग्रेज़ी (US)',
+    'en-GB': 'अंग्रेज़ी (UK)',
     'fr-FR': 'फ़्रेंच',
     'es-ES': 'स्पेनिश',
     'uk-UA': 'यूक्रेनी',
@@ -1686,7 +1702,8 @@ const bnBD: VoiceTranslatorStrings = {
   languageNames: {
     'pt-PT': 'পর্তুগিজ (Portugal)',
     'pt-BR': 'পর্তুগিজ (ব্রাজিল)',
-    'en-US': 'ইংরেজি (English)',
+    'en-US': 'ইংরেজি (US)',
+    'en-GB': 'ইংরেজি (UK)',
     'fr-FR': 'ফরাসি (Français)',
     'es-ES': 'স্প্যানিশ (Español)',
     'uk-UA': 'ইউক্রেনীয় (Українська)',
@@ -1704,7 +1721,8 @@ const bnBD: VoiceTranslatorStrings = {
   languageShortNames: {
     'pt-PT': 'পর্তুগিজ',
     'pt-BR': 'পর্তুগিজ (BR)',
-    'en-US': 'ইংরেজি',
+    'en-US': 'ইংরেজি (US)',
+    'en-GB': 'ইংরেজি (UK)',
     'fr-FR': 'ফরাসি',
     'es-ES': 'স্প্যানিশ',
     'uk-UA': 'ইউক্রেনীয়',
@@ -1876,9 +1894,12 @@ export const VOICE_TRANSLATOR_TRANSLATIONS: Record<Locale, VoiceTranslatorString
   'pt-PT': ptPT,
   'pt-BR': ptBR,
   'en-US': enUS,
+  'en-GB': enGB,
   'es-ES': esES,
   'fr-FR': frFR,
   'it-IT': itIT,
+  'de-DE': deDE,
+  'nl-NL': nlNL,
   'ru-RU': ruRU,
   'hi-IN': hiIN,
   'bn-BD': bnBD,

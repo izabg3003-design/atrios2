@@ -502,10 +502,120 @@ const bnBD: AffiliateRegulationTranslationSet = {
     'পোর্টাল, কোড বা QR কোড ব্যবহার করার মাধ্যমে আপনি এই নীতিমালায় সম্পূর্ণ সম্মত হচ্ছেন।'
 };
 
+const enGB: AffiliateRegulationTranslationSet = {
+  ...enUS,
+  regUnderstoodBtn: 'I Have Read & Accept the Rules',
+  sec5Body:
+    'Master Administration reserves the unrestricted right to audit every referral prior to payout approval. In the event of suspected fraud, abnormal 3-day experimental cancellation spikes, or breach of these rules, Átrios may immediately withhold and forfeit all related commissions and permanently suspend or terminate the affiliate account without compensation.'
+};
+
+const deDE: AffiliateRegulationTranslationSet = {
+  regulationBtn: 'Teilnahmebedingungen',
+  viewFullRegulation: 'Vollständige Bedingungen lesen',
+  payoutNoticeTitle: 'Auszahlungsregel: Freigabe nach 3-tägiger Testphase',
+  payoutNoticeDesc:
+    'Kunden, die einen kostenpflichtigen Tarif (jährlich oder monatlich) buchen, können innerhalb von 3 Kalendertagen kündigen und bei Unzufriedenheit eine manuelle Rückerstattung beantragen. Nach Ablauf dieser 3 Tage ist keine Rückerstattung mehr möglich und die Affiliate-Provision wird zur Auszahlung freigegeben (vorbehaltlich gültiger, nicht betrügerischer Zahlung).',
+  loginAcceptancePrefix: 'Mit der Anmeldung oder Teilnahme am Átrios-Partnerprogramm akzeptieren Sie vollständig die',
+  loginAcceptanceLink: 'Offiziellen Partnerregeln & Anti-Betrugs-Richtlinie',
+  commissionTrialHoldBadge: 'In Testphase (3T)',
+  commissionEligibleBadge: 'Auszahlungsbereit',
+  commissionForfeitedBadge: 'Verfallen (Storno / Betrug)',
+  availableAfterLabel: 'Freigabe am',
+  inTrialStatLabel: 'In Prüfung (3T)',
+  eligibleStatLabel: 'Auszahlungsbereit',
+  payEligibleBtn: 'Freigegebene Provisionen auszahlen',
+  trialHoldHint: 'Wartet auf Ablauf der 3-tägigen Testphase',
+  forfeitedHint: 'Innerhalb von 3 Tagen storniert/erstattet oder gesperrt',
+
+  regModalBadge: 'Offizielle Regeln & Betrugsschutz',
+  regModalTitle: 'Átrios-Partnerprogramm – Teilnahmebedingungen',
+  regModalSubtitle: 'Auszahlungsbedingungen, 3-tägige Testphase & Schutz vor Provisionsbetrug',
+  regLastUpdated: 'Verbindlich für alle Partner (Privatpersonen und Unternehmen/Fachhändler).',
+  regCloseBtn: 'Schließen',
+  regUnderstoodBtn: 'Gelesen & Einverstanden',
+
+  sec1Title: '1. Berechtigte Verkäufe & Provisionen',
+  sec1Body:
+    'Nur neue, echte und vollständig bezahlte Abonnements (Monatlich oder Jährlich Premium), die über den individuellen Code, direkten Link oder QR-Code des Partners abgeschlossen wurden, erzeugen eine Provision. Kostenlose Tarife, Gratis-Tests oder 100%-Rabattgutscheine sind nicht provisionsberechtigt.',
+  sec2Title: '2. Verbindliche 3-tägige Test- und Erstattungsfrist',
+  sec2Body:
+    'Jeder Kauf eines kostenpflichtigen Abonnements umfasst eine verbindliche 3-tägige (drei Kalendertage) Testphase ab Zahlungsbestätigung. Innerhalb dieser 3 Tage können Kunden stornieren und eine manuelle Erstattung beantragen. Nach Ablauf von 3 Tagen sind Erstattungsanträge ausgeschlossen und die Provision wird freigegeben.',
+  sec3Title: '3. Widerrufe, Kündigungen, Rückerstattungen & Rückbuchungen',
+  sec3Body:
+    'Storniert ein vermittelter Kunde innerhalb der 3-tägigen Testphase, erhält eine manuelle Rückerstattung, schlägt die Zahlung fehl oder erfolgt eine Rückbuchung (Chargeback), entfällt jeder Provisionsanspruch. Nachträgliche Rückbuchungen werden mit künftigem Guthaben verrechnet.',
+  sec4Title: '4. Null-Toleranz-Politik gegen Provisionsbetrug',
+  sec4Intro: 'Jede künstliche Umsatzgenerierung oder Manipulation von Provisionen ist strengstens untersagt, insbesondere:',
+  sec4Bullet1: 'Eigenvermittlung (Self-Referral): Nutzung des eigenen Codes oder QR-Codes für eigene Konten, verbundene Unternehmen, Partner, Angehörige oder übereinstimmende Daten (E-Mail, Telefon, Steuernummer oder Karte).',
+  sec4Bullet2: 'Schein- oder Wegwerfkonten: massenhafte künstliche Registrierungen, virtuelle Einwegkarten oder vorab abgesprochene Kündigungen.',
+  sec4Bullet3: 'Irreführende Werbung, Spam & unerlaubtes Cashback: unerlaubte Provisionsbeteiligung, Spam oder bezahlte Suchanzeigen auf den Markennamen „Átrios“ / „AtriosBuild“.',
+  sec5Title: '5. Prüfung, präventive Sperrung & Kündigung',
+  sec5Body:
+    'Die Master-Administration behält sich das Recht vor, jede Vermittlung vor der Auszahlung zu prüfen. Bei Betrugsverdacht, auffälligen Stornoquoten in der 3-Tage-Frist oder Regelverstößen werden sämtliche Provisionen einbehalten und das Partnerkonto entschädigungslos dauerhaft geschlossen.',
+  sec6Title: '6. Auszahlungsmethode & steuerliche Verantwortung',
+  sec6Body:
+    'Freigegebene Provisionen werden an die hinterlegten Zahlungsdaten (IBAN/Überweisung usw.) ausgezahlt. Der Partner ist allein für korrekte Auszahlungsdaten und die Einhaltung geltender Steuergesetze verantwortlich.',
+  sec7Title: '7. Vollständige Akzeptanz & Änderungen',
+  sec7Body:
+    'Der Zugriff auf das Partnerportal sowie die Weitergabe des Codes oder QR-Codes gelten als uneingeschränkte Annahme dieser Bedingungen. Átrios kann diese Regeln jederzeit zum Schutz der Plattform aktualisieren.'
+};
+
+const nlNL: AffiliateRegulationTranslationSet = {
+  regulationBtn: 'Voorwaarden',
+  viewFullRegulation: 'Volledige voorwaarden lezen',
+  payoutNoticeTitle: 'Uitbetalingsregel: vrijgave na proefperiode van 3 dagen',
+  payoutNoticeDesc:
+    'Klanten die een betaald pakket (Jaar- of Maandabonnement) afsluiten, kunnen binnen 3 kalenderdagen annuleren en een handmatige terugbetaling aanvragen als zij niet tevreden zijn. Na deze 3 dagen is restitutie niet meer mogelijk en wordt de affiliatecommissie vrijgegeven voor uitbetaling (onder voorbehoud van geldige, niet-frauduleuze betaling).',
+  loginAcceptancePrefix: 'Door in te loggen of deel te nemen aan het Átrios Affiliateprogramma gaat u volledig akkoord met de',
+  loginAcceptanceLink: 'Officiële Affiliatevoorwaarden & Antifraudebeleid',
+  commissionTrialHoldBadge: 'In proefperiode (3d)',
+  commissionEligibleBadge: 'Vrijgegeven voor uitbetaling',
+  commissionForfeitedBadge: 'Vervallen (Annulering / Fraude)',
+  availableAfterLabel: 'Beschikbaar op',
+  inTrialStatLabel: 'In controle (3d)',
+  eligibleStatLabel: 'Klaar om uit te betalen',
+  payEligibleBtn: 'Beschikbare commissies uitbetalen',
+  trialHoldHint: 'Wacht op voltooiing van proefperiode van 3 dagen',
+  forfeitedHint: 'Geannuleerd/terugbetaald binnen 3 dagen of geblokkeerd',
+
+  regModalBadge: 'Officiële regels & antifraude',
+  regModalTitle: 'Reglement Átrios Affiliateprogramma',
+  regModalSubtitle: 'Uitbetalingsvoorwaarden, 3-daagse proefperiode & fraudepreventie',
+  regLastUpdated: 'Bindend voor alle affiliates (Particulieren en Bedrijven/Winkels).',
+  regCloseBtn: 'Sluiten',
+  regUnderstoodBtn: 'Gelezen & Akkoord',
+
+  sec1Title: '1. In aanmerking komende verkopen & commissies',
+  sec1Body:
+    'Alleen nieuwe, echte en volledig betaalde abonnementen (Maandelijks of Jaarlijks Premium) die via de unieke code, directe link of QR-code van de affiliate zijn afgesloten, leveren commissie op. Gratis pakketten, gratis proefperiodes of 100%-kortingsbonnen genereren geen commissie.',
+  sec2Title: '2. Verplichte proef- en terugbetalingsperiode van 3 dagen',
+  sec2Body:
+    'Elke aankoop van een betaald abonnement kent een verplichte proefperiode van 3 (drie) kalenderdagen vanaf betalingsbevestiging. Binnen deze 3 dagen kunnen klanten annuleren en handmatige terugbetaling aanvragen. Na 3 dagen is terugbetaling niet meer mogelijk en wordt de commissie vrijgegeven.',
+  sec3Title: '3. Annuleringen, terugbetalingen & terugboekingen',
+  sec3Body:
+    'Als een doorverwezen klant binnen de proefperiode van 3 dagen annuleert of terugbetaling ontvangt, de betaling mislukt of een terugboeking (chargeback) plaatsvindt, vervalt de commissie. Eventuele latere terugboekingen worden automatisch verrekend met toekomstig tegoed.',
+  sec4Title: '4. Nultolerantiebeleid tegen commissiefraude',
+  sec4Intro: 'Elke poging om kunstmatig verkopen te genereren of commissies te manipuleren is ten strengste verboden, waaronder:',
+  sec4Bullet1: 'Zelf-verwijzing: uw eigen code of QR-code gebruiken voor uw eigen account, gelieerde bedrijven, partners, familie of overeenkomende gegevens (e-mail, telefoon, btw-nummer of betaalkaart).',
+  sec4Bullet2: 'Nep- of wegwerpaccounts: kunstmatige aanmeldingen, virtuele wegwerpkaarten of vooraf afgesproken annuleringen.',
+  sec4Bullet3: 'Misleidend verkeer, spam & ongeoorloofde cashback: ongeoorloofd delen van commissies, spam of betaalde zoekadvertenties op merknamen „Átrios” / „AtriosBuild”.',
+  sec5Title: '5. Audit, preventieve inhouding & definitieve beëindiging',
+  sec5Body:
+    'De Master-administratie behoudt zich het recht voor elke verwijzing vóór uitbetaling te controleren. Bij vermoeden van fraude, afwijkende annuleringspieken of schending van deze regels kan Átrios alle commissies inhouden en het affiliate-account zonder compensatie sluiten.',
+  sec6Title: '6. Uitbetalingsmethode & fiscale verantwoordelijkheid',
+  sec6Body:
+    'Vrijgegeven commissies worden uitbetaald naar de geregistreerde betaalgegevens (IBAN/bankoverschrijving). Affiliates zijn zelf verantwoordelijk voor juiste uitbetalingsgegevens en naleving van de fiscale wetgeving.',
+  sec7Title: '7. Volledige aanvaarding & wijzigingen',
+  sec7Body:
+    'Toegang tot het Affiliateportaal of het delen van een code of QR-code betekent volledige aanvaarding van dit reglement. Átrios kan deze voorwaarden te allen tijde bijwerken om het platform te beschermen.'
+};
+
 const regTranslations: Record<Locale, AffiliateRegulationTranslationSet> = {
   'pt-PT': ptPT,
   'pt-BR': ptBR,
   'en-US': enUS,
+  'en-GB': enGB,
+  'de-DE': deDE,
+  'nl-NL': nlNL,
   'es-ES': esES,
   'fr-FR': frFR,
   'it-IT': itIT,
@@ -517,8 +627,12 @@ const regTranslations: Record<Locale, AffiliateRegulationTranslationSet> = {
 export function getAffiliateRegulationStrings(locale: string): AffiliateRegulationTranslationSet {
   const key = (locale || 'pt-PT') as Locale;
   if (regTranslations[key]) return regTranslations[key];
-  const short = key.toLowerCase().split('-')[0];
+  const lower = key.toLowerCase();
+  if (lower.startsWith('en-gb') || lower.startsWith('en_gb')) return enGB;
+  const short = lower.split('-')[0];
   if (short === 'pt') return ptPT;
+  if (short === 'de') return deDE;
+  if (short === 'nl') return nlNL;
   if (short === 'es') return esES;
   if (short === 'fr') return frFR;
   if (short === 'it') return itIT;

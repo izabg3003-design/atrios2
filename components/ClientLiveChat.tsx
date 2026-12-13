@@ -417,6 +417,18 @@ export const ClientLiveChat: React.FC<ClientLiveChatProps> = ({
       'Können wir einen Vor-Ort-Termin vereinbaren?',
       'Wann können Sie mit den Arbeiten beginnen?'
     ],
+    'en-GB': [
+      'Hello! I would like to request a quote for my project.',
+      'Can we arrange a technical visit to the property?',
+      'When could you start the works?',
+      'Could you please clarify the payment terms?'
+    ],
+    'nl-NL': [
+      'Hallo! Ik wil graag een offerte aanvragen voor mijn project.',
+      'Kunnen we een technische bezichtiging op locatie inplannen?',
+      'Wanneer kunt u met de werkzaamheden beginnen?',
+      'Kunt u de betalingsvoorwaarden toelichten?'
+    ],
     'pt-PT': [
       'Olá! Gostaria de pedir um orçamento para a minha obra.',
       'Podemos agendar uma visita técnica no local?',
@@ -428,7 +440,7 @@ export const ClientLiveChat: React.FC<ClientLiveChatProps> = ({
   const quickPhrases = CLIENT_QUICK_PHRASES[clientLangCode] || CLIENT_QUICK_PHRASES['en-US'];
 
   // Idiomas em destaque rápido
-  const POPULAR_LANG_CODES = ['en-US', 'fr-FR', 'es-ES', 'uk-UA', 'de-DE', 'pt-PT'];
+  const POPULAR_LANG_CODES = ['en-US', 'en-GB', 'fr-FR', 'es-ES', 'de-DE', 'nl-NL', 'uk-UA', 'pt-PT'];
 
   return (
     <div className="h-[100dvh] max-h-[100dvh] w-full bg-slate-950 text-slate-100 flex flex-col justify-between font-sans overflow-hidden">

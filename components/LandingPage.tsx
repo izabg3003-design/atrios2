@@ -117,7 +117,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       'it-IT': { nav: 'Affiliati', prompt: 'Sei un negozio o partner?', link: 'Portale Affiliati', footerTitle: 'Partner', footerLink: 'Programma Affiliati' },
       'ru-RU': { nav: 'Партнёрам', prompt: 'Вы магазин или партнёр?', link: 'Портал партнёров', footerTitle: 'Партнёрство', footerLink: 'Партнёрская программа' },
       'hi-IN': { nav: 'एफिलिएट', prompt: 'क्या आप स्टोर या पार्टनर हैं?', link: 'एफिलिएट पोर्टल', footerTitle: 'पार्टनर', footerLink: 'एफिलिएट प्रोग्राम' },
-      'bn-BD': { nav: 'অ্যাফিলিয়েট', prompt: 'দোকান বা পার্টনার?', link: 'অ্যাফিলিয়েট পোর্টাল', footerTitle: 'অংশীদার', footerLink: 'অ্যাফিলিয়েট প্রোগ্রাম' }
+      'bn-BD': { nav: 'অ্যাফিলিয়েট', prompt: 'দোকান বা পার্টনার?', link: 'অ্যাফিলিয়েট পোর্টাল', footerTitle: 'অংশীদার', footerLink: 'অ্যাফিলিয়েট প্রোগ্রাম' },
+      'en-GB': { nav: 'Affiliates', prompt: 'Store or partner?', link: 'Affiliate Portal', footerTitle: 'Partners', footerLink: 'Affiliate Programme' },
+      'de-DE': { nav: 'Partner', prompt: 'Fachhandel oder Partner?', link: 'Partnerportal', footerTitle: 'Partnerschaften', footerLink: 'Partnerprogramm' },
+      'nl-NL': { nav: 'Partners', prompt: 'Winkel of partner?', link: 'Partnerportaal', footerTitle: 'Partners', footerLink: 'Partnerprogramma' }
     };
     return map[locale] || map['en-US'];
   }, [locale]);

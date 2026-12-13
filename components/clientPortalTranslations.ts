@@ -1,5 +1,6 @@
 import { Locale } from '../translations';
 import { ServiceCategory } from '../types';
+import { buildExtraClientPortalTranslations } from './clientPortalExtraLocales';
 
 export interface ClientPortalTranslation {
   // Header
@@ -1670,4 +1671,9 @@ export const clientPortalTranslations: Record<Locale, ClientPortalTranslation> =
       }
     }
   }
-};
+} as unknown as Record<Locale, ClientPortalTranslation>;
+
+const extraClientPortal = buildExtraClientPortalTranslations(clientPortalTranslations['en-US']);
+clientPortalTranslations['en-GB'] = extraClientPortal['en-GB'];
+clientPortalTranslations['de-DE'] = extraClientPortal['de-DE'];
+clientPortalTranslations['nl-NL'] = extraClientPortal['nl-NL'];
